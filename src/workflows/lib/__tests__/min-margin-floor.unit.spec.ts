@@ -25,6 +25,26 @@ const marginAt = async (
   return marginPct as number;
 };
 
+/**
+ * A costs module exposing the same read as the real one, but whose margin never
+ * settles: `marginPct` is pinned (or absent) whatever the selling price. The real
+ * product-costs module cannot do this, but the plugin supports any module with the
+ * same read, and the margin search has to fail closed for one that does.
+ */
+const unsettledCostsService = (
+  netCostBySku: Record<string, number>,
+  marginPct: number | undefined,
+) => {
+  const base = fakeCostsService(netCostBySku);
+  return {
+    ...base,
+    computeEconomics: async (args: Parameters<typeof base.computeEconomics>[0]) => {
+      const economics = (await base.computeEconomics(args)) as Record<string, unknown>;
+      return args.sellingPrice === undefined ? economics : { ...economics, marginPct };
+    },
+  };
+};
+
 describe("buildFloorResolver", () => {
   it("with no minimum margin, gives exactly today's break-even and no margin floor", async () => {
     const costs = fakeCostsService({ "SKU-1": 100, "SKU-2": 149.59, "SKU-3": 33.62 });
@@ -79,6 +99,39 @@ describe("buildFloorResolver", () => {
     expect(inputs.marginFloor).toBe(Number.POSITIVE_INFINITY);
   });
 
+  it("fails closed when the margin never reaches the target within the search bound", async () => {
+    const costs = unsettledCostsService({ "SKU-1": 149.59 }, 0);
+    const unresolved: string[] = [];
+    const floorFor = await buildFloorResolver(costs, ["SKU-1"], 1, (sku) => unresolved.push(sku));
+
+    const inputs = await floorFor("SKU-1", 0.0984);
+
+    expect(inputs.marginFloorUnresolved).toBe(true);
+    expect(inputs.marginFloor).toBeUndefined();
+    expect(inputs.breakEvenPrice).toBeDefined();
+    expect(unresolved).toEqual(["SKU-1"]);
+  });
+
+  it("fails closed when the costs module returns no margin at all", async () => {
+    const costs = unsettledCostsService({ "SKU-1": 149.59 }, undefined);
+    const unresolved: string[] = [];
+    const floorFor = await buildFloorResolver(costs, ["SKU-1"], 1, (sku) => unresolved.push(sku));
+
+    expect(await floorFor("SKU-1", 0.0984)).toMatchObject({ marginFloorUnresolved: true });
+    expect(unresolved).toEqual(["SKU-1"]);
+  });
+
+  it("never runs the margin search, and so never reports it unresolved, at 0", async () => {
+    const costs = unsettledCostsService({ "SKU-1": 149.59 }, 0);
+    const unresolved: string[] = [];
+    const floorFor = await buildFloorResolver(costs, ["SKU-1"], 0, (sku) => unresolved.push(sku));
+
+    const inputs = await floorFor("SKU-1", 0.0984);
+
+    expect(inputs.marginFloorUnresolved).toBeUndefined();
+    expect(unresolved).toEqual([]);
+  });
+
   it("resolves nothing without a cost or a commission", async () => {
     const costs = fakeCostsService({ "SKU-1": 100 });
     const floorFor = await buildFloorResolver(costs, ["SKU-1"], 1);
@@ -120,6 +173,17 @@ describe("evaluateSyncEligibility with a minimum-margin floor", () => {
         srp: 392.37,
       }),
     ).toEqual({ eligible: false, reason: "floor-above-srp" });
+  });
+
+  it("skips an unresolved margin floor instead of falling back to break-even", () => {
+    expect(
+      evaluateSyncEligibility({
+        ...base,
+        breakEvenPrice: 204.08,
+        minMarginUnresolved: true,
+        srp: 392.37,
+      }),
+    ).toEqual({ eligible: false, reason: "margin-floor-unresolved" });
   });
 
   it("keeps invalid-bounds for a break-even that is already at or above the SRP", () => {

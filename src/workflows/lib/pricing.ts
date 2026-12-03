@@ -159,10 +159,17 @@ const NO_FLOOR = async (): Promise<PriceFloorInputs> => ({});
  * `marginFloor` is the whole-PLN price that leaves at least the configured minimum
  * margin, present only when a minimum margin above 0 is set; `Infinity` when no
  * price can reach it (the commission plus the margin take the whole price).
+ *
+ * `marginFloorUnresolved` is set when a minimum margin above 0 is configured but
+ * the search for its floor could not settle (the costs module returned no margin,
+ * or the walk ran past its step bound). That is NOT "no minimum margin": the
+ * eligibility ladder skips the offer with `margin-floor-unresolved` rather than
+ * pricing it from break-even, which would silently drop the store's margin policy.
  */
 export interface PriceFloorInputs {
   breakEvenPrice?: number;
   marginFloor?: number;
+  marginFloorUnresolved?: boolean;
 }
 
 /**
@@ -171,7 +178,9 @@ export interface PriceFloorInputs {
  * The estimate is off by at most a zloty or two (the costs plugin rounds net
  * income to grosze before dividing), so this is a safety bound, not a tuning
  * knob: a search that needs more steps than this means the economics are not
- * what this function assumes, and it fails closed rather than looping.
+ * what this function assumes. It then gives up (`undefined`), and
+ * `buildFloorResolver` turns that into `marginFloorUnresolved`, so the offer is
+ * skipped rather than priced from break-even: it fails closed, never open.
  */
 const MARGIN_FLOOR_MAX_STEPS = 50;
 
@@ -197,9 +206,13 @@ const MARGIN_EPSILON = 1e-9;
  * walked up or down a zloty at a time, within `MARGIN_FLOOR_MAX_STEPS`, to the
  * lowest price that passes. It never goes below `ceil(break-even)`.
  *
- * `undefined` when the inputs are missing (the offer is then `missing-break-even`
- * anyway); `Infinity` when `1 - c - m <= 0`, because then no price at all leaves
- * the margin, and the eligibility ladder reports that as `floor-above-srp`.
+ * `undefined` when the floor cannot be settled: the costs module returns no gross
+ * cost or no `marginPct`, or the walk passes `MARGIN_FLOOR_MAX_STEPS` (a module
+ * whose margin never reaches the target). `undefined` here never means "no
+ * minimum margin": `buildFloorResolver` reports it as `marginFloorUnresolved` and
+ * the offer is skipped. `Infinity` when `1 - c - m <= 0`, because then no price
+ * at all leaves the margin, and the eligibility ladder reports that as
+ * `floor-above-srp`.
  */
 export const findMinMarginFloor = async (
   costs: ProductCostsService,
@@ -272,11 +285,17 @@ export const findMinMarginFloor = async (
  * `minMarginPercent` is the store setting, read by the caller at run time. 0 (or
  * anything not above 0) skips the margin search entirely, which is exactly the
  * break-even floor this plugin always had.
+ *
+ * Above 0 the margin search fails closed: when it cannot settle, the SKU resolves
+ * with `marginFloorUnresolved` (skipped as `margin-floor-unresolved`), never with
+ * the bare break-even floor, and `onMarginUnresolved` is called with the SKU so
+ * the caller can log a warning.
  */
 export const buildFloorResolver = async (
   costs: ProductCostsService | undefined,
   skus: readonly string[],
   minMarginPercent = 0,
+  onMarginUnresolved?: (sku: string) => void,
 ): Promise<
   (sku: string, commissionFraction: number | undefined) => Promise<PriceFloorInputs>
 > => {
@@ -318,6 +337,13 @@ export const buildFloorResolver = async (
       minMarginPercent,
       breakEvenPrice,
     );
+    if (marginFloor === undefined) {
+      // A configured margin whose floor cannot be computed is a reason to skip, not
+      // to fall back to break-even: pushing the plain break-even floor would sell
+      // below the store's margin policy without anyone being told.
+      onMarginUnresolved?.(sku);
+      return { breakEvenPrice, marginFloorUnresolved: true };
+    }
     return { breakEvenPrice, marginFloor };
   };
 };

@@ -57,7 +57,11 @@ same figure the product margin card shows, so the card reads at least `m` at the
 floor. It is found from the closed form `grossCost / (1 - commissionRate - m)`,
 checked against `marginPct` and walked to the lowest passing whole unit. It never
 goes below `ceil(break-even)`. When it reaches the SRP the offer is skipped with
-`floor-above-srp` instead of being given an empty or inverted range.
+`floor-above-srp` instead of being given an empty or inverted range. When the
+costs module cannot settle that price (it returns no margin, or the margin never
+reaches `m` within the search bound), the offer is skipped with
+`margin-floor-unresolved` and a warning is logged; it is never priced from the
+plain break-even floor instead.
 
 ### The ceiling
 
@@ -86,7 +90,8 @@ The skip reasons, in the order the ladder reports them:
 ```text
 not-linked  ->  sync-disabled  ->  status-unknown  ->  offer-not-active
             ->  promotion-unresolved  ->  missing-break-even
-            ->  missing-srp  ->  invalid-bounds  ->  floor-above-srp
+            ->  missing-srp  ->  invalid-bounds
+            ->  margin-floor-unresolved  ->  floor-above-srp
 ```
 
 The order **is** the reported reason, deliberately. An unlinked SKU reports

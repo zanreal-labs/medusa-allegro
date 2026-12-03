@@ -856,6 +856,7 @@ const resolveOfferBounds = async (
   const eligibility = evaluateSyncEligibility({
     breakEvenPrice: floorInputs.breakEvenPrice,
     minMarginFloor: floorInputs.marginFloor,
+    minMarginUnresolved: floorInputs.marginFloorUnresolved,
     offerLinked: true,
     offerStatus: offer.publication?.status as OfferStatus | undefined,
     priceSyncEnabled: opts.ignoreDisabled ? true : (row.price_sync_enabled ?? true),
@@ -1100,6 +1101,10 @@ const resolvePlanningInputs = async (
       resolveCostsService(container, options.costsModuleKey),
       skus,
       options.minMarginPercent ?? 0,
+      (sku) =>
+        logger.warn(
+          `[allegro-prices] ${sku}: the ${options.minMarginPercent}% minimum margin floor could not be computed from the costs module; skipping the offer (margin-floor-unresolved) rather than pricing it from break-even.`,
+        ),
     ),
   ]);
 

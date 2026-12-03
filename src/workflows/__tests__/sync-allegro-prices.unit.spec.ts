@@ -277,6 +277,8 @@ const setup = (input: {
   live?: AllegroOffer[];
   variants?: VariantFixture[];
   costs?: Record<string, number>;
+  /** A whole costs service, in place of the `fakeCostsService` built from `costs`. */
+  costsService?: unknown;
   categories?: CategoryRateFixture[];
   pushes?: PushRowFixture[];
   states?: StateRowFixture[];
@@ -319,7 +321,7 @@ const setup = (input: {
     allegro,
     ...(input.noCosts
       ? {}
-      : { costs: fakeCostsService(input.costs ?? { "SKU-1": 100 }) }),
+      : { costs: input.costsService ?? fakeCostsService(input.costs ?? { "SKU-1": 100 }) }),
     logs,
     variants: input.variants ?? [
       { id: "v1", metadata: { srp: 500 }, sku: "SKU-1" },
@@ -2263,6 +2265,35 @@ describe("syncAllegroPrices: the minimum-margin store setting", () => {
     expect(summary.skippedCounts["floor-above-srp"]).toBe(1);
     expect(summary.skippedCounts["invalid-bounds"]).toBe(0);
     expect(client.commands).toEqual([]);
+  });
+
+  it("skips, never pushes at break-even, when the margin floor cannot be computed", async () => {
+    // A costs module with the same read as the real one, whose margin never reaches
+    // the 1% target: the search gives up, and that must not read as "no minimum
+    // margin" with the 137 break-even floor pushed instead.
+    const base = fakeCostsService({ "SKU-1": 100 });
+    const costsService = {
+      ...base,
+      computeEconomics: async (args: Parameters<typeof base.computeEconomics>[0]) => {
+        const economics = (await base.computeEconomics(args)) as Record<string, unknown>;
+        return args.sellingPrice === undefined ? economics : { ...economics, marginPct: 0 };
+      },
+    };
+    const { allegro, client, logs, summary } = await runWith({
+      costsService,
+      live: [offerFixture({ id: "o1" })],
+      rows: [
+        { category_id: "cat-1", id: "row-1", offer_id: "o1", promoted: false, sku: "SKU-1" },
+      ],
+      syncOptions: { minMarginPercent: 1 },
+    });
+
+    expect(summary.skippedCounts["margin-floor-unresolved"]).toBe(1);
+    expect(client.commands).toEqual([]);
+    expect(allegro.pushes).toEqual([]);
+    expect(
+      logs.filter((line) => line.startsWith("warn:") && line.includes("margin-floor-unresolved")),
+    ).toHaveLength(1);
   });
 
   it("reports an offer under the margin floor in monitor mode", async () => {

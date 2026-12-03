@@ -357,6 +357,7 @@ export const resolvePromotionPreview = async (
     const eligibility = evaluateSyncEligibility({
       breakEvenPrice: breakEvenRaw,
       minMarginFloor: floorInputs.marginFloor,
+      minMarginUnresolved: floorInputs.marginFloorUnresolved,
       offerLinked: Boolean(offer?.offer_id),
       offerStatus: offer?.status as never,
       priceSyncEnabled: offer?.price_sync_enabled ?? true,

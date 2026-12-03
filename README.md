@@ -864,7 +864,8 @@ range a pushed price has to sit inside in `fixed_price`, and as the report in `m
   setting with no plugin option), the floor is instead the lowest whole-unit price
   whose margin, as the costs module computes it for the product margin card, is at
   least that percentage; it is skipped with `floor-above-srp` when that reaches
-  the SRP.
+  the SRP, and with `margin-floor-unresolved` (plus a warning in the log) when the
+  costs module cannot settle that price, never priced from break-even instead.
 - **The ceiling** is the SRP, from `srpMetadataKey` or `srpPriceListId`. A price-list SRP
   is matched to the offer's **own currency**, and there is deliberately no conversion: a
   converted ceiling would depend on a rate this plugin does not have and cannot audit, so
@@ -880,7 +881,7 @@ order the ladder reports them:
 
 `not-linked`, `sync-disabled`, `status-unknown`, `offer-not-active`,
 `promotion-unresolved`, `missing-break-even`, `missing-srp`, `invalid-bounds`,
-`floor-above-srp`.
+`margin-floor-unresolved`, `floor-above-srp`.
 
 Fixed-price mode adds two of its own, for the two ways a Medusa price can fail to be a
 usable Allegro price: `missing-medusa-price` (the variant has no price in the offer's

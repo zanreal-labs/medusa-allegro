@@ -60,6 +60,10 @@ co najmniej `m`. Wyznacza się ją ze wzoru `kosztBrutto / (1 - stawkaProwizji -
 sprawdza na `marginPct` i schodzi do najniższej pełnej kwoty, która przechodzi.
 Nigdy nie spada poniżej `ceil(próg rentowności)`. Gdy dochodzi do SRP, oferta jest
 pomijana z powodem `floor-above-srp`, zamiast dostać pusty lub odwrócony przedział.
+Gdy moduł kosztów nie pozwala wyznaczyć tej ceny (nie zwraca marży albo marża nie
+osiąga `m` w granicach wyszukiwania), oferta jest pomijana z powodem
+`margin-floor-unresolved`, a w logu pojawia się ostrzeżenie. Nigdy nie dostaje
+wtedy zwykłego progu rentowności.
 
 ### Sufit
 
@@ -88,7 +92,8 @@ Powody pominięcia, w kolejności, w jakiej raportuje je drabina:
 ```text
 not-linked  ->  sync-disabled  ->  status-unknown  ->  offer-not-active
             ->  promotion-unresolved  ->  missing-break-even
-            ->  missing-srp  ->  invalid-bounds  ->  floor-above-srp
+            ->  missing-srp  ->  invalid-bounds
+            ->  margin-floor-unresolved  ->  floor-above-srp
 ```
 
 Kolejność **jest** raportowanym powodem i tak ma być. Niepowiązane SKU raportuje
