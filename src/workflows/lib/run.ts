@@ -2,6 +2,7 @@ import type { Logger, MedusaContainer } from "@medusajs/framework/types";
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils";
 import type { AllegroClient } from "../../lib/allegro/client";
 import { describeError } from "../../lib/allegro/errors";
+import { redactErrorInPlace } from "../../lib/allegro/redact";
 import { ALLEGRO_MODULE } from "../../modules/allegro";
 import type AllegroModuleService from "../../modules/allegro/service";
 import type {
@@ -258,6 +259,9 @@ export const runUnderSyncClaim = async <T>(
     const message = describeError(error);
     logger.error(`[allegro-${provider}] run failed: ${message}`);
     outcome = { lastError: message, status: "error" };
+    // The rethrown error is logged again by whoever runs the job; it must not
+    // carry a token there either.
+    redactErrorInPlace(error);
     throw error;
   } finally {
     // Exactly once, by the owner, whatever happened above. A cursor is only

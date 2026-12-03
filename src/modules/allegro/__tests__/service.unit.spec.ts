@@ -1246,6 +1246,30 @@ describe("getClient - token refresh across processes", () => {
   });
 });
 
+describe("writeSyncState - stored errors carry no token", () => {
+  it("redacts last_error and last_finding before they reach the row", async () => {
+    const service = makeService(fakeTable());
+    const written: Record<string, unknown>[] = [];
+    Object.assign(service as unknown as Record<string, unknown>, {
+      ensureSyncState: () => Promise.resolve({ provider: "prices", status: "idle" }),
+      updateAllegroSyncStates: (input: { data: Record<string, unknown> }) => {
+        written.push(input.data);
+        return Promise.resolve([input.data]);
+      },
+    });
+
+    await service.writeSyncState("prices", {
+      last_error: "SYSTEMIC: Invalid refresh token: eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ4In0.c2ln",
+      last_finding: '{"refresh_token":"opaque"}',
+      status: "error",
+    });
+
+    expect(JSON.stringify(written)).not.toContain("eyJ");
+    expect(JSON.stringify(written)).not.toContain("opaque");
+    expect(written[0]).toMatchObject({ status: "error" });
+  });
+});
+
 describe("deleteConnection", () => {
   it("is idempotent", async () => {
     const table = fakeTable([authRow()]);

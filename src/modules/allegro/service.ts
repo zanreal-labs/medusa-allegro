@@ -8,6 +8,7 @@ import {
 } from "@medusajs/framework/utils";
 import { AllegroClient } from "../../lib/allegro/client";
 import { AllegroOAuth } from "../../lib/allegro/oauth";
+import { redactSecrets } from "../../lib/allegro/redact";
 import { createCoordinatedTokenSource } from "../../lib/allegro/token-store";
 import type { AllegroTokenStore, LockedTokenStore } from "../../lib/allegro/token-store";
 import type { PersistedToken } from "../../lib/allegro/types";
@@ -89,6 +90,23 @@ export const ALLEGRO_SETTINGS_ID = "algset_singleton";
  * integer key with `hashtext` in SQL, so the name is the only constant to keep.
  */
 export const ALLEGRO_TOKEN_REFRESH_LOCK = "medusa-allegro:oauth-refresh";
+
+/**
+ * A sync-state patch with its free-text fields redacted.
+ *
+ * `last_error` and `last_finding` are shown in the admin and kept indefinitely, and
+ * they are built from error text that can quote an Allegro response. Redacted here,
+ * at the one place every loop writes them, whatever the caller already did.
+ */
+const redactStatePatch = (patch: AllegroSyncStatePatch): Record<string, unknown> => ({
+  ...patch,
+  ...(typeof patch.last_error === "string"
+    ? { last_error: redactSecrets(patch.last_error) }
+    : {}),
+  ...(typeof patch.last_finding === "string"
+    ? { last_finding: redactSecrets(patch.last_finding) }
+    : {}),
+});
 
 /**
  * Read a stored minimum margin as a percentage the floor maths can use.
@@ -1125,7 +1143,7 @@ class AllegroModuleService extends MedusaService({
     // index-signature shape, and `FailureState` is a closed interface on purpose -
     // an index signature on it would let a typo through at every call site that
     // builds one.
-    const data: Record<string, unknown> = { ...patch };
+    const data: Record<string, unknown> = redactStatePatch(patch);
     const written = await this.updateAllegroSyncStates({
       data,
       selector:
@@ -1165,7 +1183,7 @@ class AllegroModuleService extends MedusaService({
     if (state.status === "running" && !isStale) {
       return false;
     }
-    const data: Record<string, unknown> = { ...patch };
+    const data: Record<string, unknown> = redactStatePatch(patch);
     await this.updateAllegroSyncStates({ data, selector: { provider } });
     return true;
   }
