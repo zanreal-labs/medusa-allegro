@@ -8,6 +8,8 @@ import {
 } from "@medusajs/framework/utils";
 import { AllegroClient } from "../../lib/allegro/client";
 import { AllegroOAuth } from "../../lib/allegro/oauth";
+import { createCoordinatedTokenSource } from "../../lib/allegro/token-store";
+import type { AllegroTokenStore, LockedTokenStore } from "../../lib/allegro/token-store";
 import type { PersistedToken } from "../../lib/allegro/types";
 import {
   CONFIG_FIELDS,
@@ -80,6 +82,13 @@ import AllegroSyncState from "./models/allegro-sync-state";
  * two rows behind, and every read targets the same key.
  */
 export const ALLEGRO_SETTINGS_ID = "algset_singleton";
+
+/**
+ * The Postgres advisory-lock name that serialises OAuth refreshes across every
+ * process sharing this database (server, worker, replicas). Hashed to the lock's
+ * integer key with `hashtext` in SQL, so the name is the only constant to keep.
+ */
+export const ALLEGRO_TOKEN_REFRESH_LOCK = "medusa-allegro:oauth-refresh";
 
 /**
  * Read a stored minimum margin as a percentage the floor maths can use.
@@ -359,6 +368,11 @@ export interface AllegroConnectionStatus {
  */
 interface AllegroServiceLogger {
   warn: (message: string) => void;
+}
+
+/** The slice of MikroORM's entity manager the advisory lock needs. */
+interface RawSqlManager {
+  execute: (sql: string, params?: unknown[]) => Promise<unknown>;
 }
 
 /**
@@ -1312,11 +1326,36 @@ class AllegroModuleService extends MedusaService({
   protected async getStoredAuth(): Promise<
     Record<string, unknown> | undefined
   > {
-    const rows = await this.listAllegroAuths(
-      {},
-      { order: { created_at: "DESC" }, take: 2 },
+    return this.newestAuthRow(
+      await this.listAllegroAuths(
+        {},
+        { order: { created_at: "DESC" }, take: 2 },
+      ),
     );
+  }
 
+  /**
+   * `getStoredAuth`, read inside the caller's transaction - the one holding the
+   * OAuth refresh lock - so a process that waited for the lock sees the row the
+   * previous holder committed.
+   */
+  @InjectTransactionManager()
+  protected async getStoredAuthInTransaction_(
+    @MedusaContext() sharedContext: Context = {},
+  ): Promise<Record<string, unknown> | undefined> {
+    return this.newestAuthRow(
+      await this.listAllegroAuths(
+        {},
+        { order: { created_at: "DESC" }, take: 2 },
+        sharedContext,
+      ),
+    );
+  }
+
+  /** The newest of up to two connection rows, reporting a second one. */
+  private newestAuthRow(
+    rows: unknown[],
+  ): Record<string, unknown> | undefined {
     if (rows.length > 1) {
       this.logger_?.warn(
         "[medusa-allegro] more than one allegro_auth row is present; using the newest. A previous reconnect may have failed to clean up, or the table was written to directly. Disconnect and reconnect to collapse it back to one row.",
@@ -1492,6 +1531,10 @@ class AllegroModuleService extends MedusaService({
    * the refreshed token is dropped on purpose - it belongs to a connection that
    * was disconnected mid-flight, and recreating it would resurrect access the
    * operator just revoked.
+   *
+   * Unconditional, so not what the plugin's own client uses: its refreshes go
+   * through `writeRefreshedTokenIfCurrent_` under the refresh lock, which will not
+   * overwrite a pair another process rotated in the meantime.
    */
   async persistRefreshedToken(token: PersistedToken): Promise<void> {
     const row = await this.getStoredAuth();
@@ -1515,7 +1558,13 @@ class AllegroModuleService extends MedusaService({
 
   /** Decrypt the stored token set, or undefined when not connected. */
   async loadToken(): Promise<PersistedToken | undefined> {
-    const row = await this.getStoredAuth();
+    return this.decryptStoredToken(await this.getStoredAuth());
+  }
+
+  /** A stored row's token set, decrypted, or undefined for no row. */
+  protected decryptStoredToken(
+    row: Record<string, unknown> | undefined,
+  ): PersistedToken | undefined {
     if (!row?.access_token_encrypted) {
       return undefined;
     }
@@ -1528,6 +1577,91 @@ class AllegroModuleService extends MedusaService({
         ? decryptValue(row.refresh_token_encrypted as string, key)
         : undefined,
       scope: (row.scope as string | null) ?? undefined,
+    };
+  }
+
+  /**
+   * Run `work` holding the cross-process OAuth refresh lock.
+   *
+   * A transaction-scoped Postgres advisory lock (`pg_advisory_xact_lock`), so it
+   * is released by the commit or rollback that ends the transaction and can never
+   * be left behind by a crashed process. Every read and the conditional write
+   * inside `work` run in that same transaction, so a process that waited for the
+   * lock re-reads the row the previous holder committed.
+   *
+   * The token exchange itself (one HTTP call, bounded by the client timeout)
+   * happens inside the lock on purpose: releasing the lock before the new pair is
+   * stored is exactly the window in which a second process would exchange the
+   * refresh token the first one is about to retire.
+   */
+  @InjectTransactionManager()
+  protected async withTokenRefreshLock_<T>(
+    work: (locked: LockedTokenStore) => Promise<T>,
+    @MedusaContext() sharedContext: Context = {},
+  ): Promise<T> {
+    const manager = sharedContext.transactionManager as Partial<RawSqlManager> | undefined;
+    if (typeof manager?.execute === "function") {
+      await manager.execute("select pg_advisory_xact_lock(hashtext(?))", [
+        ALLEGRO_TOKEN_REFRESH_LOCK,
+      ]);
+    } else {
+      // Not reachable on a Postgres-backed Medusa. Kept non-fatal because the
+      // conditional write below still refuses to overwrite a newer pair.
+      this.logger_?.warn(
+        "[medusa-allegro] no SQL manager for the OAuth refresh lock; relying on the conditional token write alone.",
+      );
+    }
+
+    return await work({
+      read: async () =>
+        this.decryptStoredToken(await this.getStoredAuthInTransaction_(sharedContext)),
+      write: async (next, expectedRefreshToken) =>
+        await this.writeRefreshedTokenIfCurrent_(next, expectedRefreshToken, sharedContext),
+    });
+  }
+
+  /**
+   * Store a refreshed pair only while the row still holds `expectedRefreshToken`.
+   *
+   * The ciphertext cannot be compared directly (every encryption uses a fresh
+   * IV), so the stored refresh token is decrypted and compared inside the same
+   * transaction that holds the refresh lock. `false` means another process already
+   * rotated the pair, or the connection was removed, and nothing was written.
+   */
+  @InjectTransactionManager()
+  protected async writeRefreshedTokenIfCurrent_(
+    next: PersistedToken,
+    expectedRefreshToken: string,
+    @MedusaContext() sharedContext: Context = {},
+  ): Promise<boolean> {
+    const row = await this.getStoredAuthInTransaction_(sharedContext);
+    const stored = this.decryptStoredToken(row);
+    if (!row || stored?.refreshToken !== expectedRefreshToken) {
+      return false;
+    }
+    const key = this.options_.encryptionKey;
+    await this.updateAllegroAuths(
+      [
+        {
+          id: row.id as string,
+          access_token_encrypted: encryptValue(next.accessToken, key),
+          ...(next.refreshToken
+            ? { refresh_token_encrypted: encryptValue(next.refreshToken, key) }
+            : {}),
+          expires_at: new Date(next.expiresAt),
+          ...(next.scope ? { scope: next.scope } : {}),
+        },
+      ],
+      sharedContext,
+    );
+    return true;
+  }
+
+  /** The database-backed token store the memoized client refreshes through. */
+  protected buildTokenStore(): AllegroTokenStore {
+    return {
+      read: () => this.loadToken(),
+      withRefreshLock: (work) => this.withTokenRefreshLock_(work),
     };
   }
 
@@ -1555,30 +1689,29 @@ class AllegroModuleService extends MedusaService({
   /**
    * An authenticated Allegro client, or null when nothing is connected.
    *
-   * Two deliberate choices:
-   *
-   * `onTokenRefresh` writes the refreshed pair straight back to the database.
-   * Allegro rotates the refresh token on every use, so a refresh that is not
-   * persisted leaves the stored token permanently stale and the next process to
-   * try it gets `invalid_grant`.
-   *
    * `useClientCredentials: false` disables the SDK's app-token fallback. Every
    * call this plugin makes is seller-scoped - offers, orders, promo options -
    * and an app-only token cannot see any of it. With the fallback on, a broken
    * connection degrades into a stream of empty result sets that read as "the
    * seller has no offers"; with it off, it fails visibly.
    *
-   * The client is memoized for the life of the service instance, and that is
-   * what makes the SDK's refresh de-duplication mean anything: building a fresh
-   * client per call gave every caller its own `refreshing` promise, so two
-   * concurrent callers each exchanged the refresh token and the second burned the
-   * token the first had just rotated. `persistToken` and `deleteConnection` drop
-   * the memo, because both change which credential is live.
+   * ## Tokens are shared state, not client state
    *
-   * NOTE: de-duplication is still per process. Two Medusa instances (server plus
-   * worker, or several replicas) can each hold their own memoized client and
-   * still race on a rotation. A cross-process lock belongs with the worker mode
-   * work in a later wave; until then run the sync loops in one instance.
+   * The Medusa server and the worker are separate processes over one
+   * `allegro_auth` row, and Allegro rotates the refresh token on every use. A
+   * client that kept the refresh token it was built with would, as soon as the
+   * other process refreshed, hold a dead one ("Invalid refresh token") until a
+   * restart - which is what stopped every admin push on 2026-12-03 while the
+   * worker kept syncing. So the client is built with a `tokenSource` instead of a
+   * refresh token: it keeps only the access token in memory, and every refresh
+   * re-reads the stored row, takes the Postgres advisory lock, adopts a token
+   * another process already stored, or exchanges the CURRENTLY stored refresh
+   * token and writes the new pair back conditionally. See `token-store.ts`.
+   *
+   * The client is still memoized for the life of the service instance, so
+   * concurrent callers in one process share one in-flight refresh as well.
+   * `persistToken` and `deleteConnection` drop the memo, because both change
+   * which connection is live.
    */
   async getClient(): Promise<AllegroClient | null> {
     if (this.client_) {
@@ -1596,7 +1729,7 @@ class AllegroModuleService extends MedusaService({
     const o = this.options_;
     // `??=`, not `=`: a concurrent caller may have finished building one while
     // the `loadToken` above was awaiting, and both callers must get the same
-    // instance or the refresh de-duplication is defeated again.
+    // instance or the in-process refresh de-duplication is defeated again.
     this.client_ ??= new AllegroClient({
       accessToken: token.accessToken,
       accessTokenExpiresAt: token.expiresAt,
@@ -1606,8 +1739,7 @@ class AllegroModuleService extends MedusaService({
       clientSecret: o.clientSecret,
       docsUrl: o.docsUrl,
       environment: o.environment,
-      onTokenRefresh: (refreshed) => this.persistRefreshedToken(refreshed),
-      refreshToken: token.refreshToken,
+      tokenSource: createCoordinatedTokenSource(this.buildTokenStore()),
       useClientCredentials: false,
     });
     return this.client_;

@@ -1125,6 +1125,127 @@ describe("getClient", () => {
   });
 });
 
+describe("getClient - token refresh across processes", () => {
+  /**
+   * Two module service instances over one `allegro_auth` table: the Medusa server
+   * and the worker. The repository's `transaction` serialises its callers and hands
+   * out a manager whose `execute` records the SQL, standing in for Postgres and
+   * its transaction-scoped advisory lock.
+   */
+  const lockingRepository = () => {
+    let tail: Promise<unknown> = Promise.resolve();
+    const sql: { query: string; params?: unknown[] }[] = [];
+    const manager = {
+      execute: (query: string, params?: unknown[]) => {
+        sql.push({ params, query });
+        return Promise.resolve([]);
+      },
+    };
+    return {
+      repository: {
+        getFreshManager: () => ({}),
+        serialize: <T>(value: T) => Promise.resolve(value),
+        transaction: <T>(work: (m: unknown) => Promise<T>) => {
+          const run = tail.then(() => work(manager));
+          tail = run.catch(() => undefined);
+          return run;
+        },
+      },
+      sql,
+    };
+  };
+
+  const processService = (table: FakeTable, repository: unknown) => {
+    const service = new AllegroModuleService(
+      { baseRepository: repository } as never,
+      validOptions(),
+    );
+    Object.assign(service as unknown as Record<string, unknown>, {
+      listAllegroAuths: table.list,
+      updateAllegroAuths: table.update,
+    });
+    return service;
+  };
+
+  /** Allegro's token endpoint, rotating the refresh token on every exchange. */
+  const rotatingAllegro = () => {
+    let live = "refresh";
+    let generation = 0;
+    const exchanged: string[] = [];
+    const spy = jest.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      if (String(url).includes("/auth/oauth/token")) {
+        const presented = new URLSearchParams(String(init?.body)).get("refresh_token") ?? "";
+        exchanged.push(presented);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        if (presented !== live) {
+          return Response.json(
+            { error: "invalid_grant", error_description: "Invalid refresh token" },
+            { status: 400 },
+          );
+        }
+        generation += 1;
+        live = `refresh-${generation}`;
+        return Response.json({
+          access_token: `access-${generation}`,
+          expires_in: 43_200,
+          refresh_token: live,
+          token_type: "Bearer",
+        });
+      }
+      return Response.json({ login: "seller" });
+    });
+    return { exchanged, restore: () => spy.mockRestore() };
+  };
+
+  it("refreshes once for both processes, under the advisory lock, and stores the rotated pair", async () => {
+    const table = fakeTable([authRow({ expires_at: new Date(Date.now() - 60_000) })]);
+    const { repository, sql } = lockingRepository();
+    const server = processService(table, repository);
+    const worker = processService(table, repository);
+    const allegro = rotatingAllegro();
+    try {
+      const [serverClient, workerClient] = await Promise.all([
+        server.getClient(),
+        worker.getClient(),
+      ]);
+
+      await Promise.all([serverClient?.me(), workerClient?.me()]);
+
+      expect(allegro.exchanged).toEqual(["refresh"]);
+      expect(sql[0]).toEqual({
+        params: ["medusa-allegro:oauth-refresh"],
+        query: "select pg_advisory_xact_lock(hashtext(?))",
+      });
+      expect(await server.loadToken()).toMatchObject({
+        accessToken: "access-1",
+        refreshToken: "refresh-1",
+      });
+    } finally {
+      allegro.restore();
+    }
+  });
+
+  it("lets the server use the worker's rotation instead of failing with a dead refresh token", async () => {
+    const table = fakeTable([authRow({ expires_at: new Date(Date.now() - 60_000) })]);
+    const { repository } = lockingRepository();
+    const server = processService(table, repository);
+    const worker = processService(table, repository);
+    const allegro = rotatingAllegro();
+    try {
+      // Both processes built their client from the same row before either refreshed.
+      const serverClient = await server.getClient();
+      const workerClient = await worker.getClient();
+
+      await workerClient?.me();
+      await expect(serverClient?.me()).resolves.toEqual({ login: "seller" });
+
+      expect(allegro.exchanged).toEqual(["refresh"]);
+    } finally {
+      allegro.restore();
+    }
+  });
+});
+
 describe("deleteConnection", () => {
   it("is idempotent", async () => {
     const table = fakeTable([authRow()]);

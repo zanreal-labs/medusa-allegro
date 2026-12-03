@@ -4,6 +4,13 @@ export { AllegroApiError } from "./errors";
 export { AllegroOAuth } from "./oauth";
 export type { AllegroOAuthOptions } from "./oauth";
 export {
+  createCoordinatedTokenSource,
+  isInvalidRefreshTokenError,
+  isTokenUsable,
+  TOKEN_REFRESH_LEEWAY_MS,
+} from "./token-store";
+export type { AllegroTokenSource, AllegroTokenStore, LockedTokenStore } from "./token-store";
+export {
   ALLEGRO_BETA_MEDIA_TYPE,
   ALLEGRO_DEFAULT_MARKETPLACE_ID,
   ALLEGRO_ENDPOINTS,
