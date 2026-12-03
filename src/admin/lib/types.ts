@@ -84,6 +84,7 @@ export type ConfigFieldKey =
   | "srpMetadataKey"
   | "srpPriceListId"
   | "changeCap"
+  | "minMarginPercent"
   | "marketplaceId"
   | "salesChannelId"
   | "salesChannelName";
@@ -111,8 +112,14 @@ export interface ConfigField {
   column: string;
   label: string;
   description: string;
-  envVar: string;
+  /** `null` for a pure store setting, which nothing outside the admin can lock. */
+  envVar: string | null;
   kind: "text" | "number" | "choice";
+  /**
+   * A decimal number field's accepted range. Absent on a number field means a
+   * positive integer (the change cap).
+   */
+  numberRange?: { min: number; maxExclusive: number; decimals: number };
   /** Present only on a `choice` field. Never contains an empty `value`. */
   choices?: ConfigFieldChoice[];
   wiringCritical: boolean;

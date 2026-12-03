@@ -248,3 +248,35 @@ describe("POST /admin/allegro/settings: the pricing mode is a closed set", () =>
     expect(h.updates).toEqual([{ pricing_mode: null }]);
   });
 });
+
+describe("POST /admin/allegro/settings - min_margin_percent", () => {
+  it("accepts a percentage with up to two decimals, and 0", async () => {
+    const h = harness();
+
+    await POST(h.makeReq({ min_margin_percent: 1.25 }), h.res);
+    await POST(h.makeReq({ min_margin_percent: 0 }), h.res);
+
+    expect(h.updates).toEqual([{ min_margin_percent: 1.25 }, { min_margin_percent: 0 }]);
+  });
+
+  it("accepts null, which falls back to 0% (the break-even floor)", async () => {
+    const h = harness();
+
+    await POST(h.makeReq({ min_margin_percent: null }), h.res);
+
+    expect(h.updates).toEqual([{ min_margin_percent: null }]);
+  });
+
+  it.each([[100], [150], [-0.5], [1.234], [Number.NaN], ["1"]])(
+    "rejects %p",
+    async (value) => {
+      const h = harness();
+
+      await expect(POST(h.makeReq({ min_margin_percent: value }), h.res)).rejects.toBeInstanceOf(
+        MedusaError,
+      );
+      expect(h.service.updateSettings).not.toHaveBeenCalled();
+    },
+  );
+});
+

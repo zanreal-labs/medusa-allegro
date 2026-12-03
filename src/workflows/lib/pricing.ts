@@ -1,6 +1,6 @@
 import type { Logger, MedusaContainer } from "@medusajs/framework/types";
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils";
-import { parseAmount, round2 } from "../../lib/sync/money";
+import { parseAmount, round2, roundAutomationFloor } from "../../lib/sync/money";
 import type { AllegroSyncOptions } from "../../modules/allegro/service";
 import type { CatalogVariant } from "./catalog";
 
@@ -149,32 +149,162 @@ export const resolveCommissionFraction = (
   return percent / 100;
 };
 
+/** Resolves nothing, for the no-costs-module case. */
+const NO_FLOOR = async (): Promise<PriceFloorInputs> => ({});
+
 /**
- * Break-even price per SKU: the smallest gross price at which net income is zero.
+ * The two floor inputs for one offer, both in the offer's gross currency.
+ *
+ * `breakEvenPrice` is the raw (unrounded-to-PLN) break-even from the costs plugin.
+ * `marginFloor` is the whole-PLN price that leaves at least the configured minimum
+ * margin, present only when a minimum margin above 0 is set; `Infinity` when no
+ * price can reach it (the commission plus the margin take the whole price).
+ *
+ * `marginFloorUnresolved` is set when a minimum margin above 0 is configured but
+ * the search for its floor could not settle (the costs module returned no margin,
+ * or the walk ran past its step bound). That is NOT "no minimum margin": the
+ * eligibility ladder skips the offer with `margin-floor-unresolved` rather than
+ * pricing it from break-even, which would silently drop the store's margin policy.
+ */
+export interface PriceFloorInputs {
+  breakEvenPrice?: number;
+  marginFloor?: number;
+  marginFloorUnresolved?: boolean;
+}
+
+/**
+ * How far the whole-PLN search may walk from the closed-form estimate.
+ *
+ * The estimate is off by at most a zloty or two (the costs plugin rounds net
+ * income to grosze before dividing), so this is a safety bound, not a tuning
+ * knob: a search that needs more steps than this means the economics are not
+ * what this function assumes. It then gives up (`undefined`), and
+ * `buildFloorResolver` turns that into `marginFloorUnresolved`, so the offer is
+ * skipped rather than priced from break-even: it fails closed, never open.
+ */
+const MARGIN_FLOOR_MAX_STEPS = 50;
+
+/**
+ * Tolerance on the margin comparison. `marginPct` is a ratio of a grosze-rounded
+ * amount and a whole-PLN price, so an exact 1% can come back as 0.00999999...
+ * One part in a billion is far below a grosz at any realistic price.
+ */
+const MARGIN_EPSILON = 1e-9;
+
+/**
+ * The lowest whole-PLN gross price whose margin is at least `minMarginPercent`.
+ *
+ * "Margin" is the costs plugin's own definition, the one the admin margin card
+ * shows: `computeEconomics({ sellingPrice }).marginPct`, which is
+ * `round2(P - P * commission - grossCost) / P`. Using the same call rather than a
+ * formula of our own is what guarantees the card shows at least the configured
+ * percentage at the floor this returns.
+ *
+ * Closed form first: margin >= m  <=>  P * (1 - c - m) >= grossCost, so the
+ * estimate is `ceil(grossCost / (1 - c - m))`. The costs plugin rounds net income
+ * to grosze, so the estimate is then checked against the real `marginPct` and
+ * walked up or down a zloty at a time, within `MARGIN_FLOOR_MAX_STEPS`, to the
+ * lowest price that passes. It never goes below `ceil(break-even)`.
+ *
+ * `undefined` when the floor cannot be settled: the costs module returns no gross
+ * cost or no `marginPct`, or the walk passes `MARGIN_FLOOR_MAX_STEPS` (a module
+ * whose margin never reaches the target). `undefined` here never means "no
+ * minimum margin": `buildFloorResolver` reports it as `marginFloorUnresolved` and
+ * the offer is skipped. `Infinity` when `1 - c - m <= 0`, because then no price
+ * at all leaves the margin, and the eligibility ladder reports that as
+ * `floor-above-srp`.
+ */
+export const findMinMarginFloor = async (
+  costs: ProductCostsService,
+  netCost: number,
+  commissionFraction: number,
+  minMarginPercent: number,
+  breakEvenPrice: number,
+): Promise<number | undefined> => {
+  const margin = minMarginPercent / 100;
+  const share = 1 - commissionFraction - margin;
+  if (share <= 0) {
+    return Number.POSITIVE_INFINITY;
+  }
+  const { grossCost } = await costs.computeEconomics({
+    commissionRate: commissionFraction,
+    netCost,
+  });
+  if (grossCost === undefined) {
+    return undefined;
+  }
+
+  const meets = async (price: number): Promise<boolean | undefined> => {
+    const { marginPct } = await costs.computeEconomics({
+      commissionRate: commissionFraction,
+      netCost,
+      sellingPrice: price,
+    });
+    return marginPct === undefined ? undefined : marginPct >= margin - MARGIN_EPSILON;
+  };
+
+  const lowest = Math.max(1, roundAutomationFloor(breakEvenPrice));
+  let price = Math.max(lowest, roundAutomationFloor(grossCost / share));
+
+  let steps = 0;
+  // Up until the margin is met.
+  for (;;) {
+    const ok = await meets(price);
+    if (ok === undefined) {
+      return undefined;
+    }
+    if (ok) {
+      break;
+    }
+    steps += 1;
+    if (steps > MARGIN_FLOOR_MAX_STEPS) {
+      return undefined;
+    }
+    price += 1;
+  }
+  // Down while the zloty below still meets it, so this is the LOWEST such price.
+  while (price - 1 >= lowest && steps <= MARGIN_FLOOR_MAX_STEPS) {
+    if (!(await meets(price - 1))) {
+      break;
+    }
+    price -= 1;
+    steps += 1;
+  }
+  return price;
+};
+
+/**
+ * Floor inputs per SKU: the break-even price, and the minimum-margin floor when the
+ * store has set a minimum margin.
  *
  * Computed through the costs plugin rather than reimplemented, so the VAT rate is
  * the one that plugin is configured with and the two never disagree about what an
  * item costs. `getCostsBySkus` is one bulk read; `computeEconomics` is then pure
  * arithmetic per offer because the net cost is passed in explicitly.
+ *
+ * `minMarginPercent` is the store setting, read by the caller at run time. 0 (or
+ * anything not above 0) skips the margin search entirely, which is exactly the
+ * break-even floor this plugin always had.
+ *
+ * Above 0 the margin search fails closed: when it cannot settle, the SKU resolves
+ * with `marginFloorUnresolved` (skipped as `margin-floor-unresolved`), never with
+ * the bare break-even floor, and `onMarginUnresolved` is called with the SKU so
+ * the caller can log a warning.
  */
-/** Resolves nothing, for the no-costs-module case. */
-const NO_BREAK_EVEN = async (): Promise<number | undefined> => undefined;
-
-export const buildBreakEvenResolver = async (
+export const buildFloorResolver = async (
   costs: ProductCostsService | undefined,
   skus: readonly string[],
+  minMarginPercent = 0,
+  onMarginUnresolved?: (sku: string) => void,
 ): Promise<
-  (
-    sku: string,
-    commissionFraction: number | undefined,
-  ) => Promise<number | undefined>
+  (sku: string, commissionFraction: number | undefined) => Promise<PriceFloorInputs>
 > => {
   if (!costs || skus.length === 0) {
     // No costs plugin installed, or nothing to look up: every offer resolves to
     // `missing-break-even`, which is exactly the intended outcome. A soft
     // dependency means an absent costs module is a supported configuration, not a
     // failure - and never a defaulted floor.
-    return NO_BREAK_EVEN;
+    return NO_FLOOR;
   }
   const rows = await costs.getCostsBySkus([...skus]);
   const netCostBySku = new Map<string, number>();
@@ -191,14 +321,51 @@ export const buildBreakEvenResolver = async (
     // break-even at all, and the costs plugin returns undefined for it rather than
     // a division artefact.
     if (netCost === undefined || commissionFraction === undefined) {
-      return;
+      return {};
     }
     const { breakEvenPrice } = await costs.computeEconomics({
       commissionRate: commissionFraction,
       netCost,
     });
-    return breakEvenPrice;
+    if (breakEvenPrice === undefined || !(minMarginPercent > 0)) {
+      return { breakEvenPrice };
+    }
+    const marginFloor = await findMinMarginFloor(
+      costs,
+      netCost,
+      commissionFraction,
+      minMarginPercent,
+      breakEvenPrice,
+    );
+    if (marginFloor === undefined) {
+      // A configured margin whose floor cannot be computed is a reason to skip, not
+      // to fall back to break-even: pushing the plain break-even floor would sell
+      // below the store's margin policy without anyone being told.
+      onMarginUnresolved?.(sku);
+      return { breakEvenPrice, marginFloorUnresolved: true };
+    }
+    return { breakEvenPrice, marginFloor };
   };
+};
+
+/**
+ * Break-even price per SKU: the smallest gross price at which net income is zero.
+ *
+ * The margin-free view of `buildFloorResolver`, for callers that only need the
+ * break-even itself.
+ */
+export const buildBreakEvenResolver = async (
+  costs: ProductCostsService | undefined,
+  skus: readonly string[],
+): Promise<
+  (
+    sku: string,
+    commissionFraction: number | undefined,
+  ) => Promise<number | undefined>
+> => {
+  const floorFor = await buildFloorResolver(costs, skus, 0);
+  return async (sku, commissionFraction) =>
+    (await floorFor(sku, commissionFraction)).breakEvenPrice;
 };
 
 /**

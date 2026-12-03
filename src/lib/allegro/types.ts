@@ -1,3 +1,5 @@
+import type { AllegroTokenSource } from "./token-store";
+
 /**
  * Allegro REST API
  * Docs: https://developer.allegro.pl/documentation
@@ -103,6 +105,15 @@ export interface AllegroClientOptions extends AllegroAppIdentity {
   fetch?: typeof fetch;
   /** Hook called after token refresh - persist the new tokens for later runs. */
   onTokenRefresh?: (token: PersistedToken) => void | Promise<void>;
+  /**
+   * Shared token storage, for a client that runs in more than one process.
+   *
+   * When set, the client never keeps a refresh token in memory: every refresh
+   * reads the refresh token currently stored and goes through the source's
+   * cross-process lock, and `refreshToken` / `onTokenRefresh` are ignored. See
+   * `token-store.ts` for why a rotating refresh token needs this.
+   */
+  tokenSource?: AllegroTokenSource;
 }
 
 export interface PersistedToken {

@@ -1,4 +1,5 @@
 import { AllegroAuthError } from "./auth-error";
+import { redactSecrets } from "./redact";
 import { ALLEGRO_ENDPOINTS } from "./types";
 import type {
   AllegroAppIdentity,
@@ -175,8 +176,12 @@ export class AllegroOAuth {
 
     if (!res.ok) {
       const e = parsed as { error?: string; error_description?: string };
+      // Allegro's description echoes the token it refused ("Invalid refresh token:
+      // eyJ..."), so it is redacted before it becomes the message; the error class
+      // redacts again as a backstop.
+      const description = e?.error_description ? redactSecrets(e.error_description) : undefined;
       throw new AllegroAuthError(
-        e?.error_description ?? e?.error ?? `Token request failed (HTTP ${res.status})`,
+        description ?? e?.error ?? `Token request failed (HTTP ${res.status})`,
         e?.error ?? "token_request_failed",
         res.status,
       );

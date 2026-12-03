@@ -108,6 +108,11 @@
       "lockedTextPrefix": "Ustawienie jest zablokowane na wartości",
       "lockedTextSuffix": "dla całego wdrożenia, więc edycja tutaj nie przyniosłaby żadnego skutku.",
       "mustBePositiveInteger": "{{label}} musi być dodatnią liczbą całkowitą.",
+      "mustBeInRange": "{{label}}: podaj liczbę co najmniej {{min}} i mniejszą niż {{max}}, z najwyżej dwoma miejscami po przecinku.",
+      "minMargin": {
+        "label": "Minimalna marża (%)",
+        "description": "Najniższa cena na Allegro zostawi co najmniej tę marżę. 0 to próg rentowności."
+      },
       "toastCleared": "{{label}} wyczyszczone. Wraca do wartości domyślnej, z jaką zainstalowano wtyczkę.",
       "toastSaved": "Zapisano: {{label}}.",
       "toastSaveFailed": "Nie udało się zapisać: {{label}}."

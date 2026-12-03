@@ -2,6 +2,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { AllegroAuthError } from "./auth-error";
 import { AllegroApiError, describeError } from "./errors";
 import { AllegroOAuth } from "./oauth";
+import { isTokenUsable } from "./token-store";
+import type { AllegroTokenSource } from "./token-store";
 import { ALLEGRO_DEFAULT_MARKETPLACE_ID, ALLEGRO_ENDPOINTS, ALLEGRO_MEDIA_TYPE } from "./types";
 import type {
   AllegroCategory,
@@ -87,6 +89,8 @@ interface RawResponse {
   statusText: string;
   parsed?: unknown;
   requestId?: string;
+  /** The access token the request was sent with, so a 401 knows which one was refused. */
+  bearer?: string;
 }
 
 const buildQuery = (q: RequestOptions["query"]): string => {
@@ -127,6 +131,7 @@ export class AllegroClient {
   private readonly fetchImpl: typeof fetch;
   private readonly userAgent: string;
   private readonly onTokenRefresh: AllegroClientOptions["onTokenRefresh"];
+  private readonly tokenSource?: AllegroTokenSource;
 
   private accessToken?: string;
   private refreshToken?: string;
@@ -143,9 +148,13 @@ export class AllegroClient {
     this.timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.fetchImpl = opts.fetch ?? fetch;
     this.onTokenRefresh = opts.onTokenRefresh;
+    this.tokenSource = opts.tokenSource;
     this.useClientCredentials = opts.useClientCredentials ?? true;
     this.accessToken = opts.accessToken;
-    this.refreshToken = opts.refreshToken;
+    // With a shared token source the refresh token is never cached here: it is
+    // read from storage at the moment it is exchanged, so this process can never
+    // present one another process has already rotated.
+    this.refreshToken = opts.tokenSource ? undefined : opts.refreshToken;
     this.accessTokenExpiresAt = opts.accessTokenExpiresAt ?? 0;
 
     this.oauth = new AllegroOAuth({
@@ -182,7 +191,8 @@ export class AllegroClient {
   /** Replace the in-memory token (e.g. after loading from storage). */
   setToken(token: PersistedToken): void {
     this.accessToken = token.accessToken;
-    this.refreshToken = token.refreshToken ?? this.refreshToken;
+    // Never cached when a shared token source owns the refresh token.
+    this.refreshToken = this.tokenSource ? undefined : (token.refreshToken ?? this.refreshToken);
     this.accessTokenExpiresAt = token.expiresAt;
   }
 
@@ -896,7 +906,36 @@ export class AllegroClient {
 
   // ---------- Core ----------
 
+  /**
+   * Replace `stale` through the shared token source.
+   *
+   * A token another process already stored is adopted as it is; only when the
+   * stored token is still `stale` (or unusable) does the source exchange the
+   * refresh token it holds, under its cross-process lock.
+   */
+  private async refreshFromSource(source: AllegroTokenSource, stale?: string): Promise<void> {
+    const stored = await source.load();
+    const token =
+      stored && stored.accessToken !== stale && isTokenUsable(stored)
+        ? stored
+        : await source.refresh(stale, async (refreshToken) => {
+            const fresh = await this.oauth.refresh(refreshToken);
+            return {
+              accessToken: fresh.access_token,
+              expiresAt: Date.now() + fresh.expires_in * 1000,
+              refreshToken: fresh.refresh_token ?? refreshToken,
+              scope: fresh.scope,
+            };
+          });
+    this.accessToken = token.accessToken;
+    this.accessTokenExpiresAt = token.expiresAt;
+  }
+
   private async fetchFreshToken(): Promise<void> {
+    if (this.tokenSource) {
+      await this.refreshFromSource(this.tokenSource, this.accessToken);
+      return;
+    }
     let fresh;
     if (this.refreshToken) {
       fresh = await this.oauth.refresh(this.refreshToken);
@@ -969,7 +1008,16 @@ export class AllegroClient {
    * process), and without this the caller would fail forever on a token the SDK
    * believes is fine.
    */
-  private async forceRefresh(): Promise<void> {
+  private async forceRefresh(rejectedToken?: string): Promise<void> {
+    // A concurrent request in this process may already have replaced the token
+    // that was rejected; refreshing again would burn a rotation for nothing.
+    if (
+      rejectedToken !== undefined &&
+      this.accessToken !== rejectedToken &&
+      this.accessTokenExpiresAt - Date.now() > REFRESH_LEEWAY_MS
+    ) {
+      return;
+    }
     this.accessTokenExpiresAt = 0;
     await this.ensureToken();
   }
@@ -983,11 +1031,11 @@ export class AllegroClient {
     // Only a bearer-authenticated request with a refresh token can recover; an
     // app (client-credentials) token that gets a 401 is missing scope, and
     // retrying it would just burn another call.
-    if (first.status !== 401 || opts.skipAuth || !this.refreshToken) {
+    if (first.status !== 401 || opts.skipAuth || !(this.refreshToken || this.tokenSource)) {
       return AllegroClient.unwrap<T>(first);
     }
     try {
-      await this.forceRefresh();
+      await this.forceRefresh(first.bearer);
     } catch (error) {
       const reason = describeError(error);
       throw new AllegroAuthError(
@@ -1069,9 +1117,11 @@ export class AllegroClient {
     }
 
     let res: Response;
+    let bearer: string | undefined;
     try {
       if (!opts.skipAuth) {
-        headers.Authorization = `Bearer ${await this.ensureToken()}`;
+        bearer = await this.ensureToken();
+        headers.Authorization = `Bearer ${bearer}`;
       }
       res = await this.fetchImpl(url, {
         body: requestBody,
@@ -1098,7 +1148,7 @@ export class AllegroClient {
     const requestId = res.headers.get("x-request-id") ?? undefined;
 
     if (res.status === 204) {
-      return { ok: true, requestId, status: 204, statusText: res.statusText };
+      return { bearer, ok: true, requestId, status: 204, statusText: res.statusText };
     }
 
     const contentType = res.headers.get("content-type") ?? "";
@@ -1118,7 +1168,14 @@ export class AllegroClient {
       }
     }
 
-    return { ok: res.ok, parsed, requestId, status: res.status, statusText: res.statusText };
+    return {
+      bearer,
+      ok: res.ok,
+      parsed,
+      requestId,
+      status: res.status,
+      statusText: res.statusText,
+    };
   }
 }
 

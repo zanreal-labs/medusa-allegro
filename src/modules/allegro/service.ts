@@ -8,9 +8,14 @@ import {
 } from "@medusajs/framework/utils";
 import { AllegroClient } from "../../lib/allegro/client";
 import { AllegroOAuth } from "../../lib/allegro/oauth";
+import { redactSecrets } from "../../lib/allegro/redact";
+import { createCoordinatedTokenSource } from "../../lib/allegro/token-store";
+import type { AllegroTokenStore, LockedTokenStore } from "../../lib/allegro/token-store";
 import type { PersistedToken } from "../../lib/allegro/types";
 import {
   CONFIG_FIELDS,
+  DEFAULT_MIN_MARGIN_PERCENT,
+  numberFieldError,
   resolveEffectiveConfigValue,
 } from "../../lib/config-fields";
 import type {
@@ -78,6 +83,47 @@ import AllegroSyncState from "./models/allegro-sync-state";
  * two rows behind, and every read targets the same key.
  */
 export const ALLEGRO_SETTINGS_ID = "algset_singleton";
+
+/**
+ * The Postgres advisory-lock name that serialises OAuth refreshes across every
+ * process sharing this database (server, worker, replicas). Hashed to the lock's
+ * integer key with `hashtext` in SQL, so the name is the only constant to keep.
+ */
+export const ALLEGRO_TOKEN_REFRESH_LOCK = "medusa-allegro:oauth-refresh";
+
+/**
+ * A sync-state patch with its free-text fields redacted.
+ *
+ * `last_error` and `last_finding` are shown in the admin and kept indefinitely, and
+ * they are built from error text that can quote an Allegro response. Redacted here,
+ * at the one place every loop writes them, whatever the caller already did.
+ */
+const redactStatePatch = (patch: AllegroSyncStatePatch): Record<string, unknown> => ({
+  ...patch,
+  ...(typeof patch.last_error === "string"
+    ? { last_error: redactSecrets(patch.last_error) }
+    : {}),
+  ...(typeof patch.last_finding === "string"
+    ? { last_finding: redactSecrets(patch.last_finding) }
+    : {}),
+});
+
+/**
+ * Read a stored minimum margin as a percentage the floor maths can use.
+ *
+ * Rounded to two places because the column is a `real`: 1.1 comes back as
+ * 1.100000023841858, and that tail must not move a floor. Anything that is not a
+ * finite number inside `[0, 100)` reads as the default (break-even) rather than
+ * throwing on every price run; the write path rejects such a value loudly, which
+ * is where an operator can act on it.
+ */
+export const coerceMinMarginPercent = (value: unknown): number => {
+  const parsed = typeof value === "string" ? Number(value) : value;
+  if (typeof parsed !== "number" || !Number.isFinite(parsed) || parsed < 0 || parsed >= 100) {
+    return DEFAULT_MIN_MARGIN_PERCENT;
+  }
+  return Math.round(parsed * 100) / 100;
+};
 
 /** The distinct sync loops, each with its own state row, claim and kill switch. */
 export const ALLEGRO_SYNC_PROVIDERS = {
@@ -153,6 +199,7 @@ export interface AllegroSettingsRow {
   srp_metadata_key: string | null;
   srp_price_list_id: string | null;
   change_cap: number | null;
+  min_margin_percent: number | null;
   marketplace_id: string | null;
   sales_channel_id: string | null;
   sales_channel_name: string | null;
@@ -194,8 +241,10 @@ export interface AllegroConfigFieldState {
   column: ConfigFieldColumn;
   label: string;
   description: string;
-  envVar: string;
+  /** `null` for a field that is purely a store setting and cannot be env-locked. */
+  envVar: string | null;
   kind: "text" | "number" | "choice";
+  numberRange?: { min: number; maxExclusive: number; decimals: number };
   choices?: readonly { value: string; label: string; description: string }[];
   wiringCritical: boolean;
   persistedValue: string | number | null;
@@ -226,6 +275,7 @@ export type AllegroSettingsPatch = Partial<
   srp_metadata_key?: string | null;
   srp_price_list_id?: string | null;
   change_cap?: number | null;
+  min_margin_percent?: number | null;
   marketplace_id?: string | null;
   sales_channel_id?: string | null;
   sales_channel_name?: string | null;
@@ -265,6 +315,12 @@ export interface AllegroSyncOptions {
   costsModuleKey: string;
   invoiceModuleKey: string;
   marketplaceId: string;
+  /**
+   * The lowest margin, in percent of the gross price, the price floor may leave.
+   * 0 means the floor is the break-even price. Read from the `min_margin_percent`
+   * store setting on every call; there is no plugin option for it.
+   */
+  minMarginPercent: number;
   regionId?: string;
   salesChannelId?: string;
   salesChannelName?: string;
@@ -330,6 +386,11 @@ export interface AllegroConnectionStatus {
  */
 interface AllegroServiceLogger {
   warn: (message: string) => void;
+}
+
+/** The slice of MikroORM's entity manager the advisory lock needs. */
+interface RawSqlManager {
+  execute: (sql: string, params?: unknown[]) => Promise<unknown>;
 }
 
 /**
@@ -438,6 +499,9 @@ class AllegroModuleService extends MedusaService({
       marketplaceId:
         (resolved.marketplaceId.effectiveValue as string | null) ??
         o.marketplaceId,
+      minMarginPercent: coerceMinMarginPercent(
+        resolved.minMarginPercent.effectiveValue,
+      ),
       // Coerced rather than cast: the column is free text, so a row written by an
       // older build, by hand, or by a future mode this build does not know about
       // must read as the default instead of steering the loop with a value it
@@ -709,6 +773,8 @@ class AllegroModuleService extends MedusaService({
       automationRuleStandard: automationRuleStandardEnvOverride(),
       changeCap: changeCapEnvOverride(),
       marketplaceId: marketplaceIdEnvOverride(),
+      // A store setting only: company pricing policy has no deployment-level lock.
+      minMarginPercent: undefined,
       pricingMode: pricingModeEnvOverride(),
       salesChannelId: salesChannelIdEnvOverride(),
       salesChannelName: salesChannelNameEnvOverride(),
@@ -734,6 +800,9 @@ class AllegroModuleService extends MedusaService({
       automationRuleStandard: o.automationRules?.standard ?? null,
       changeCap: o.changeCap,
       marketplaceId: o.marketplaceId,
+      // Not a `medusa-config.ts` value: the plugin has no option for it. This is
+      // only what "nothing chosen" means - the break-even floor.
+      minMarginPercent: DEFAULT_MIN_MARGIN_PERCENT,
       pricingMode: o.pricingMode ?? DEFAULT_PRICING_MODE,
       salesChannelId: o.salesChannelId ?? null,
       salesChannelName: o.salesChannelName ?? null,
@@ -777,7 +846,15 @@ class AllegroModuleService extends MedusaService({
       }
     >;
     for (const meta of CONFIG_FIELDS) {
-      const persistedValue = settings[meta.column] ?? null;
+      const stored = settings[meta.column] ?? null;
+      // A decimal field lives in a `real` column, which hands back binary noise
+      // (1.1 reads as 1.100000023841858). Rounded to the field's own precision so
+      // the admin shows what the operator typed.
+      const persistedValue =
+        meta.numberRange && stored !== null && Number.isFinite(Number(stored))
+          ? Math.round(Number(stored) * 10 ** meta.numberRange.decimals) /
+            10 ** meta.numberRange.decimals
+          : stored;
       const envOverride = overrides[meta.key] ?? null;
       const configDefault = defaults[meta.key] ?? null;
       result[meta.key] = {
@@ -840,6 +917,26 @@ class AllegroModuleService extends MedusaService({
           MedusaError.Types.INVALID_DATA,
           `\`pricing_mode\` must be one of ${PRICING_MODE_VALUES.join(", ")}, or null to fall back to the configured default (got "${String(patch.pricing_mode)}").`,
         );
+      }
+    }
+
+    // Number fields are range-checked here too, for the same reason: a margin of
+    // 150% or a cap of -1 written straight through the service would otherwise reach
+    // the loop.
+    for (const field of CONFIG_FIELDS) {
+      if (field.kind !== "number" || !(field.column in patch)) {
+        continue;
+      }
+      const value = patch[field.column as keyof AllegroSettingsPatch];
+      if (value === null || value === undefined) {
+        continue;
+      }
+      const problem =
+        typeof value === "number"
+          ? numberFieldError(field, value)
+          : `\`${field.column}\` must be a number or null (got ${typeof value}).`;
+      if (problem) {
+        throw new MedusaError(MedusaError.Types.INVALID_DATA, problem);
       }
     }
 
@@ -1046,7 +1143,7 @@ class AllegroModuleService extends MedusaService({
     // index-signature shape, and `FailureState` is a closed interface on purpose -
     // an index signature on it would let a typo through at every call site that
     // builds one.
-    const data: Record<string, unknown> = { ...patch };
+    const data: Record<string, unknown> = redactStatePatch(patch);
     const written = await this.updateAllegroSyncStates({
       data,
       selector:
@@ -1086,7 +1183,7 @@ class AllegroModuleService extends MedusaService({
     if (state.status === "running" && !isStale) {
       return false;
     }
-    const data: Record<string, unknown> = { ...patch };
+    const data: Record<string, unknown> = redactStatePatch(patch);
     await this.updateAllegroSyncStates({ data, selector: { provider } });
     return true;
   }
@@ -1247,11 +1344,36 @@ class AllegroModuleService extends MedusaService({
   protected async getStoredAuth(): Promise<
     Record<string, unknown> | undefined
   > {
-    const rows = await this.listAllegroAuths(
-      {},
-      { order: { created_at: "DESC" }, take: 2 },
+    return this.newestAuthRow(
+      await this.listAllegroAuths(
+        {},
+        { order: { created_at: "DESC" }, take: 2 },
+      ),
     );
+  }
 
+  /**
+   * `getStoredAuth`, read inside the caller's transaction - the one holding the
+   * OAuth refresh lock - so a process that waited for the lock sees the row the
+   * previous holder committed.
+   */
+  @InjectTransactionManager()
+  protected async getStoredAuthInTransaction_(
+    @MedusaContext() sharedContext: Context = {},
+  ): Promise<Record<string, unknown> | undefined> {
+    return this.newestAuthRow(
+      await this.listAllegroAuths(
+        {},
+        { order: { created_at: "DESC" }, take: 2 },
+        sharedContext,
+      ),
+    );
+  }
+
+  /** The newest of up to two connection rows, reporting a second one. */
+  private newestAuthRow(
+    rows: unknown[],
+  ): Record<string, unknown> | undefined {
     if (rows.length > 1) {
       this.logger_?.warn(
         "[medusa-allegro] more than one allegro_auth row is present; using the newest. A previous reconnect may have failed to clean up, or the table was written to directly. Disconnect and reconnect to collapse it back to one row.",
@@ -1427,6 +1549,10 @@ class AllegroModuleService extends MedusaService({
    * the refreshed token is dropped on purpose - it belongs to a connection that
    * was disconnected mid-flight, and recreating it would resurrect access the
    * operator just revoked.
+   *
+   * Unconditional, so not what the plugin's own client uses: its refreshes go
+   * through `writeRefreshedTokenIfCurrent_` under the refresh lock, which will not
+   * overwrite a pair another process rotated in the meantime.
    */
   async persistRefreshedToken(token: PersistedToken): Promise<void> {
     const row = await this.getStoredAuth();
@@ -1450,7 +1576,13 @@ class AllegroModuleService extends MedusaService({
 
   /** Decrypt the stored token set, or undefined when not connected. */
   async loadToken(): Promise<PersistedToken | undefined> {
-    const row = await this.getStoredAuth();
+    return this.decryptStoredToken(await this.getStoredAuth());
+  }
+
+  /** A stored row's token set, decrypted, or undefined for no row. */
+  protected decryptStoredToken(
+    row: Record<string, unknown> | undefined,
+  ): PersistedToken | undefined {
     if (!row?.access_token_encrypted) {
       return undefined;
     }
@@ -1463,6 +1595,91 @@ class AllegroModuleService extends MedusaService({
         ? decryptValue(row.refresh_token_encrypted as string, key)
         : undefined,
       scope: (row.scope as string | null) ?? undefined,
+    };
+  }
+
+  /**
+   * Run `work` holding the cross-process OAuth refresh lock.
+   *
+   * A transaction-scoped Postgres advisory lock (`pg_advisory_xact_lock`), so it
+   * is released by the commit or rollback that ends the transaction and can never
+   * be left behind by a crashed process. Every read and the conditional write
+   * inside `work` run in that same transaction, so a process that waited for the
+   * lock re-reads the row the previous holder committed.
+   *
+   * The token exchange itself (one HTTP call, bounded by the client timeout)
+   * happens inside the lock on purpose: releasing the lock before the new pair is
+   * stored is exactly the window in which a second process would exchange the
+   * refresh token the first one is about to retire.
+   */
+  @InjectTransactionManager()
+  protected async withTokenRefreshLock_<T>(
+    work: (locked: LockedTokenStore) => Promise<T>,
+    @MedusaContext() sharedContext: Context = {},
+  ): Promise<T> {
+    const manager = sharedContext.transactionManager as Partial<RawSqlManager> | undefined;
+    if (typeof manager?.execute === "function") {
+      await manager.execute("select pg_advisory_xact_lock(hashtext(?))", [
+        ALLEGRO_TOKEN_REFRESH_LOCK,
+      ]);
+    } else {
+      // Not reachable on a Postgres-backed Medusa. Kept non-fatal because the
+      // conditional write below still refuses to overwrite a newer pair.
+      this.logger_?.warn(
+        "[medusa-allegro] no SQL manager for the OAuth refresh lock; relying on the conditional token write alone.",
+      );
+    }
+
+    return await work({
+      read: async () =>
+        this.decryptStoredToken(await this.getStoredAuthInTransaction_(sharedContext)),
+      write: async (next, expectedRefreshToken) =>
+        await this.writeRefreshedTokenIfCurrent_(next, expectedRefreshToken, sharedContext),
+    });
+  }
+
+  /**
+   * Store a refreshed pair only while the row still holds `expectedRefreshToken`.
+   *
+   * The ciphertext cannot be compared directly (every encryption uses a fresh
+   * IV), so the stored refresh token is decrypted and compared inside the same
+   * transaction that holds the refresh lock. `false` means another process already
+   * rotated the pair, or the connection was removed, and nothing was written.
+   */
+  @InjectTransactionManager()
+  protected async writeRefreshedTokenIfCurrent_(
+    next: PersistedToken,
+    expectedRefreshToken: string,
+    @MedusaContext() sharedContext: Context = {},
+  ): Promise<boolean> {
+    const row = await this.getStoredAuthInTransaction_(sharedContext);
+    const stored = this.decryptStoredToken(row);
+    if (!row || stored?.refreshToken !== expectedRefreshToken) {
+      return false;
+    }
+    const key = this.options_.encryptionKey;
+    await this.updateAllegroAuths(
+      [
+        {
+          id: row.id as string,
+          access_token_encrypted: encryptValue(next.accessToken, key),
+          ...(next.refreshToken
+            ? { refresh_token_encrypted: encryptValue(next.refreshToken, key) }
+            : {}),
+          expires_at: new Date(next.expiresAt),
+          ...(next.scope ? { scope: next.scope } : {}),
+        },
+      ],
+      sharedContext,
+    );
+    return true;
+  }
+
+  /** The database-backed token store the memoized client refreshes through. */
+  protected buildTokenStore(): AllegroTokenStore {
+    return {
+      read: () => this.loadToken(),
+      withRefreshLock: (work) => this.withTokenRefreshLock_(work),
     };
   }
 
@@ -1490,30 +1707,29 @@ class AllegroModuleService extends MedusaService({
   /**
    * An authenticated Allegro client, or null when nothing is connected.
    *
-   * Two deliberate choices:
-   *
-   * `onTokenRefresh` writes the refreshed pair straight back to the database.
-   * Allegro rotates the refresh token on every use, so a refresh that is not
-   * persisted leaves the stored token permanently stale and the next process to
-   * try it gets `invalid_grant`.
-   *
    * `useClientCredentials: false` disables the SDK's app-token fallback. Every
    * call this plugin makes is seller-scoped - offers, orders, promo options -
    * and an app-only token cannot see any of it. With the fallback on, a broken
    * connection degrades into a stream of empty result sets that read as "the
    * seller has no offers"; with it off, it fails visibly.
    *
-   * The client is memoized for the life of the service instance, and that is
-   * what makes the SDK's refresh de-duplication mean anything: building a fresh
-   * client per call gave every caller its own `refreshing` promise, so two
-   * concurrent callers each exchanged the refresh token and the second burned the
-   * token the first had just rotated. `persistToken` and `deleteConnection` drop
-   * the memo, because both change which credential is live.
+   * ## Tokens are shared state, not client state
    *
-   * NOTE: de-duplication is still per process. Two Medusa instances (server plus
-   * worker, or several replicas) can each hold their own memoized client and
-   * still race on a rotation. A cross-process lock belongs with the worker mode
-   * work in a later wave; until then run the sync loops in one instance.
+   * The Medusa server and the worker are separate processes over one
+   * `allegro_auth` row, and Allegro rotates the refresh token on every use. A
+   * client that kept the refresh token it was built with would, as soon as the
+   * other process refreshed, hold a dead one ("Invalid refresh token") until a
+   * restart - which is what stopped every admin push on 2026-12-03 while the
+   * worker kept syncing. So the client is built with a `tokenSource` instead of a
+   * refresh token: it keeps only the access token in memory, and every refresh
+   * re-reads the stored row, takes the Postgres advisory lock, adopts a token
+   * another process already stored, or exchanges the CURRENTLY stored refresh
+   * token and writes the new pair back conditionally. See `token-store.ts`.
+   *
+   * The client is still memoized for the life of the service instance, so
+   * concurrent callers in one process share one in-flight refresh as well.
+   * `persistToken` and `deleteConnection` drop the memo, because both change
+   * which connection is live.
    */
   async getClient(): Promise<AllegroClient | null> {
     if (this.client_) {
@@ -1531,7 +1747,7 @@ class AllegroModuleService extends MedusaService({
     const o = this.options_;
     // `??=`, not `=`: a concurrent caller may have finished building one while
     // the `loadToken` above was awaiting, and both callers must get the same
-    // instance or the refresh de-duplication is defeated again.
+    // instance or the in-process refresh de-duplication is defeated again.
     this.client_ ??= new AllegroClient({
       accessToken: token.accessToken,
       accessTokenExpiresAt: token.expiresAt,
@@ -1541,8 +1757,7 @@ class AllegroModuleService extends MedusaService({
       clientSecret: o.clientSecret,
       docsUrl: o.docsUrl,
       environment: o.environment,
-      onTokenRefresh: (refreshed) => this.persistRefreshedToken(refreshed),
-      refreshToken: token.refreshToken,
+      tokenSource: createCoordinatedTokenSource(this.buildTokenStore()),
       useClientCredentials: false,
     });
     return this.client_;

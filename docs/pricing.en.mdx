@@ -43,6 +43,26 @@ plugin was built against, and any module exposing the same read works.
 The commission rate comes from `allegro_category_rate`, selected by the offer's
 category **and its promotion state**.
 
+### Minimum margin
+
+A store can insist on more than break-even. **Minimum margin (%)** in Settings >
+Allegro is a store setting, not a plugin option: it lives in the database, is
+changed in the admin, and applies from the next run or manual push. Empty or 0
+keeps the floor at break-even.
+
+With a minimum margin `m` set, the floor is the lowest whole-unit gross price `P`
+at which the costs module's own margin,
+`computeEconomics({ sellingPrice: P }).marginPct`, is at least `m`. That is the
+same figure the product margin card shows, so the card reads at least `m` at the
+floor. It is found from the closed form `grossCost / (1 - commissionRate - m)`,
+checked against `marginPct` and walked to the lowest passing whole unit. It never
+goes below `ceil(break-even)`. When it reaches the SRP the offer is skipped with
+`floor-above-srp` instead of being given an empty or inverted range. When the
+costs module cannot settle that price (it returns no margin, or the margin never
+reaches `m` within the search bound), the offer is skipped with
+`margin-floor-unresolved` and a warning is logged; it is never priced from the
+plain break-even floor instead.
+
 ### The ceiling
 
 The SRP, read from either `srpMetadataKey` (a key in the variant's metadata,
@@ -71,6 +91,7 @@ The skip reasons, in the order the ladder reports them:
 not-linked  ->  sync-disabled  ->  status-unknown  ->  offer-not-active
             ->  promotion-unresolved  ->  missing-break-even
             ->  missing-srp  ->  invalid-bounds
+            ->  margin-floor-unresolved  ->  floor-above-srp
 ```
 
 The order **is** the reported reason, deliberately. An unlinked SKU reports

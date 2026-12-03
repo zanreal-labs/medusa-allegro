@@ -106,6 +106,11 @@
       "lockedTextPrefix": "This is fixed at",
       "lockedTextSuffix": "for the whole deployment, so an edit here would not take effect.",
       "mustBePositiveInteger": "{{label}} must be a positive integer.",
+      "mustBeInRange": "{{label}} must be at least {{min}} and below {{max}}, with at most two decimal places.",
+      "minMargin": {
+        "label": "Minimum margin (%)",
+        "description": "The lowest Allegro price keeps at least this margin. 0 means break-even."
+      },
       "toastCleared": "{{label}} cleared. It falls back to the default this plugin was installed with.",
       "toastSaved": "Saved {{label}}.",
       "toastSaveFailed": "Could not save {{label}}."

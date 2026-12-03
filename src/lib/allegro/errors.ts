@@ -1,3 +1,4 @@
+import { redactBody, redactSecrets } from "./redact";
 import type { AllegroErrorBody } from "./types";
 
 export class AllegroApiError extends Error {
@@ -12,14 +13,16 @@ export class AllegroApiError extends Error {
     body?: AllegroErrorBody | string;
     requestId?: string;
   }) {
-    super(opts.message);
+    // Redacted on construction, message and raw body alike: both are logged and
+    // stored, and an Allegro error can echo a token back.
+    super(redactSecrets(opts.message));
     this.name = "AllegroApiError";
     this.httpStatus = opts.httpStatus;
-    this.raw = opts.body;
+    this.raw = redactBody(opts.body);
     this.requestId = opts.requestId;
     this.errors =
-      typeof opts.body === "object" && opts.body && Array.isArray(opts.body.errors)
-        ? opts.body.errors
+      typeof this.raw === "object" && this.raw && Array.isArray(this.raw.errors)
+        ? this.raw.errors
         : [];
   }
 
@@ -117,7 +120,13 @@ export class AllegroApiError extends Error {
  * workflow rejection carrying `errors[]`, and anything else via a JSON attempt
  * that cannot itself throw.
  */
-export const describeError = (error: unknown): string => {
+export const describeError = (error: unknown): string =>
+  // Redacted on the way out: this is the one function every log line and every
+  // stored `last_error` goes through, so it is the last line of defence against a
+  // token that reached a message from somewhere this plugin does not construct.
+  redactSecrets(describeUnredacted(error));
+
+const describeUnredacted = (error: unknown): string => {
   if (typeof error === "string") {
     return error;
   }

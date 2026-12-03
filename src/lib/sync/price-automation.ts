@@ -158,12 +158,18 @@ export type SyncSkipReason =
   | "missing-break-even"
   | "missing-srp"
   | "invalid-bounds"
+  | "floor-above-srp"
+  | "margin-floor-unresolved"
   | "missing-medusa-price"
   | "price-outside-bounds";
 
 /** Human sentence for a skip reason, for logs and the admin. */
 export const SYNC_SKIP_LABEL: Record<SyncSkipReason, string> = {
+  "floor-above-srp":
+    "the minimum-margin floor is at or above the SRP ceiling, so no price can leave the configured margin",
   "invalid-bounds": "break-even floor is at or above the SRP ceiling",
+  "margin-floor-unresolved":
+    "a minimum margin is set but its floor could not be computed from the costs module, so the offer was skipped rather than priced from break-even",
   "missing-break-even":
     "missing break-even price (needs a purchase cost and a category commission rate)",
   "missing-medusa-price":
@@ -187,6 +193,18 @@ export interface SyncEligibilityInput {
   priceSyncEnabled: boolean;
   /** Floor input: the computed break-even price. */
   breakEvenPrice?: number;
+  /**
+   * Floor input: the whole-PLN price that leaves the store's minimum margin, when
+   * one is set (see `findMinMarginFloor`). Absent means no minimum margin, and the
+   * floor is the break-even price as it always was.
+   */
+  minMarginFloor?: number;
+  /**
+   * Floor input: a minimum margin is set but its floor could not be computed (see
+   * `PriceFloorInputs.marginFloorUnresolved`). Skips the offer; never read as "no
+   * minimum margin".
+   */
+  minMarginUnresolved?: boolean;
   /** Ceiling input: the SRP. */
   srp?: number;
   /** Promotion state; undefined means it could not be resolved this run. */
@@ -235,9 +253,26 @@ export const evaluateSyncEligibility = (input: SyncEligibilityInput): SyncEligib
   if (input.srp === undefined) {
     return { eligible: false, reason: "missing-srp" };
   }
-  const floor = roundAutomationFloor(input.breakEvenPrice);
+  let floor = roundAutomationFloor(input.breakEvenPrice);
   if (floor >= input.srp) {
     return { eligible: false, reason: "invalid-bounds" };
+  }
+  // Fail closed on a margin floor that could not be computed. Treating it as "no
+  // minimum margin" would push the break-even floor under a store that asked for
+  // more, which is exactly the policy the setting exists to enforce.
+  if (input.minMarginUnresolved) {
+    return { eligible: false, reason: "margin-floor-unresolved" };
+  }
+  // The minimum margin can only RAISE the floor, never lower it below break-even.
+  // When it lifts the floor to or past the SRP the range would be empty or
+  // inverted, so the offer is skipped with its own reason: the break-even range
+  // is fine, it is the store's margin policy that this SRP cannot satisfy, and an
+  // operator needs to tell those apart.
+  if (input.minMarginFloor !== undefined && input.minMarginFloor > floor) {
+    if (input.minMarginFloor >= input.srp) {
+      return { eligible: false, reason: "floor-above-srp" };
+    }
+    floor = roundAutomationFloor(input.minMarginFloor);
   }
   return { ceiling: input.srp, eligible: true, floor, promoted: input.promoted };
 };
@@ -494,7 +529,9 @@ export const decideFixedPriceAction = (input: FixedPriceDecisionInput): FixedPri
 
 /** Every skip reason at zero, for a run that has counted nothing yet. */
 export const emptySkipCounts = (): Record<SyncSkipReason, number> => ({
+  "floor-above-srp": 0,
   "invalid-bounds": 0,
+  "margin-floor-unresolved": 0,
   "missing-break-even": 0,
   "missing-medusa-price": 0,
   "missing-srp": 0,

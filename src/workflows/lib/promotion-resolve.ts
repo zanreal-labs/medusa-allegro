@@ -28,8 +28,8 @@ import type AllegroModuleService from "../../modules/allegro/service";
 import type { AllegroSyncOptions } from "../../modules/allegro/service";
 import type { CatalogVariant } from "./catalog";
 import {
-  buildBreakEvenResolver,
   buildCategoryRates,
+  buildFloorResolver,
   buildSrpBySku,
   loadNetCosts,
   resolveCommissionFraction,
@@ -265,7 +265,7 @@ export interface PromotionPreview {
 /**
  * Resolve the full per-SKU preview for one promotion.
  *
- * Reuses the sync loop's break-even (`buildBreakEvenResolver` + the category-rate
+ * Reuses the sync loop's floor (`buildFloorResolver` + the category-rate
  * commission) and SRP (`buildSrpBySku`) exactly, so a preview number is the number
  * the armed overlay would compute - the preview cannot flatter a promotion the
  * overlay would then skip. The eligibility ladder (`evaluateSyncEligibility`) is
@@ -331,7 +331,9 @@ export const resolvePromotionPreview = async (
   ]);
   const categoryRates = buildCategoryRates(categoryRateRows as Record<string, unknown>[]);
   const costs = resolveCostsService(container, options.costsModuleKey);
-  const breakEvenFor = await buildBreakEvenResolver(costs, skus);
+  // The same floor the loop pushes, minimum margin included, so the preview's
+  // clamp matches what the armed overlay would actually write.
+  const floorFor = await buildFloorResolver(costs, skus, options.minMarginPercent ?? 0);
   const srpSource = await buildSrpBySku(container, variants as unknown as CatalogVariant[], options);
 
   const rows: OfferPreview[] = [];
@@ -350,9 +352,12 @@ export const resolvePromotionPreview = async (
     // simply does not flush an update whose fields all already match.
     const currentPrice = parseAmount(offer?.price_amount ?? null);
     const commission = resolveCommissionFraction(categoryRates, offer?.category_id, promoted);
-    const breakEvenRaw = promoted === undefined ? undefined : await breakEvenFor(sku, commission);
+    const floorInputs = promoted === undefined ? {} : await floorFor(sku, commission);
+    const breakEvenRaw = floorInputs.breakEvenPrice;
     const eligibility = evaluateSyncEligibility({
       breakEvenPrice: breakEvenRaw,
+      minMarginFloor: floorInputs.marginFloor,
+      minMarginUnresolved: floorInputs.marginFloorUnresolved,
       offerLinked: Boolean(offer?.offer_id),
       offerStatus: offer?.status as never,
       priceSyncEnabled: offer?.price_sync_enabled ?? true,

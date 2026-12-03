@@ -1,6 +1,6 @@
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http";
 import { MedusaError } from "@medusajs/framework/utils";
-import { CONFIG_FIELDS } from "../../../../lib/config-fields";
+import { CONFIG_FIELDS, numberFieldError } from "../../../../lib/config-fields";
 import type { ConfigFieldColumn, ConfigFieldMeta } from "../../../../lib/config-fields";
 import { RUNTIME_TOGGLES } from "../../../../lib/runtime-toggles";
 import type { RuntimeToggleColumn } from "../../../../lib/runtime-toggles";
@@ -61,10 +61,11 @@ export async function GET(req: MedusaRequest, res: MedusaResponse): Promise<void
  * already uses, and the reason a blank admin input is not an error: it is how an
  * operator un-sets a field they previously edited.
  *
- * A number-kind field rejects anything that is not a positive integer, the same
- * rule `resolveChangeCap` enforces on the `medusa-config.ts` default at boot: a
- * cap of 0 or less is not "no writes" - the writer toggles exist for that - it is
- * a config value with no sane meaning.
+ * A number-kind field is checked by `numberFieldError`: by default a positive
+ * integer, the same rule `resolveChangeCap` enforces on the `medusa-config.ts`
+ * default at boot (a cap of 0 or less is not "no writes" - the writer toggles exist
+ * for that), and for a field with a `numberRange`, such as `min_margin_percent`, a
+ * decimal inside that range.
  */
 const parseConfigValue = (value: unknown, field: ConfigFieldMeta): string | number | null => {
   if (value === null) {
@@ -91,11 +92,9 @@ const parseConfigValue = (value: unknown, field: ConfigFieldMeta): string | numb
         `\`${field.column}\` must be a number or null (got ${typeof value}).`,
       );
     }
-    if (!Number.isInteger(value) || value < 1) {
-      throw new MedusaError(
-        MedusaError.Types.INVALID_DATA,
-        `\`${field.column}\` must be a positive integer or null (got ${value}). To stop price writes entirely, use a writer toggle instead of a cap of zero.`,
-      );
+    const problem = numberFieldError(field, value);
+    if (problem) {
+      throw new MedusaError(MedusaError.Types.INVALID_DATA, problem);
     }
     return value;
   }
@@ -115,7 +114,7 @@ const parseConfigValue = (value: unknown, field: ConfigFieldMeta): string | numb
  * `{ price_sync_enabled?, stock_sync_enabled?, orders_sync_enabled?,
  *    fulfillment_writeback_enabled?, invoice_attach_enabled?, automation_rule_standard?,
  *    automation_rule_promoted?, srp_metadata_key?, srp_price_list_id?, change_cap?,
- *    marketplace_id?, sales_channel_id?, sales_channel_name? }`.
+ *    min_margin_percent?, marketplace_id?, sales_channel_id?, sales_channel_name? }`.
  *
  * Only the keys present are written, so arming one writer - or editing one
  * configuration field - never disturbs another. Unknown keys and wrongly-typed
