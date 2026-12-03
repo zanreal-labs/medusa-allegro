@@ -119,6 +119,51 @@ const formatFieldValue = (value: string | number | null): string =>
   value === null || value === undefined ? "" : String(value);
 
 /**
+ * A field's label and description in the admin's language.
+ *
+ * The other fields still render the English copy the server sends; the minimum
+ * margin is the first one an owner sets as company policy rather than as wiring,
+ * so its copy is translated here.
+ */
+const fieldCopy = (
+  t: TFunction,
+  field: ConfigField,
+): { label: string; description: string } =>
+  field.key === "minMarginPercent"
+    ? {
+        description: t("settings.pricing.minMargin.description"),
+        label: t("settings.pricing.minMargin.label"),
+      }
+    : { description: field.description, label: field.label };
+
+/**
+ * A number field's draft as a number, or `undefined` when it is not acceptable.
+ *
+ * A field with a `numberRange` takes a decimal (a comma is read as the decimal
+ * point, the way a Polish keyboard types it) inside that range; the others take a
+ * positive integer. The server checks the same rules, this only saves a round trip.
+ */
+const parseNumberDraft = (field: ConfigField, draft: string): number | undefined => {
+  const parsed = Number(draft.replace(",", "."));
+  if (!Number.isFinite(parsed)) {
+    return undefined;
+  }
+  const range = field.numberRange;
+  if (!range) {
+    return Number.isInteger(parsed) && parsed >= 1 ? parsed : undefined;
+  }
+  const scale = 10 ** range.decimals;
+  if (
+    parsed < range.min ||
+    parsed >= range.maxExclusive ||
+    Math.abs(Math.round(parsed * scale) - parsed * scale) > 1e-6
+  ) {
+    return undefined;
+  }
+  return parsed;
+};
+
+/**
  * The value a control starts on.
  *
  * A picker starts on the EFFECTIVE value, not the persisted one: there is always
@@ -261,14 +306,23 @@ const AllegroSettingsPage = () => {
    */
   const saveConfigField = async (field: ConfigField) => {
     const draft = (fieldDrafts[field.column] ?? "").trim();
+    const { label } = fieldCopy(t, field);
 
     let value: string | number | null;
     if (draft === "") {
       value = null;
     } else if (field.kind === "number") {
-      const parsed = Number(draft);
-      if (!Number.isInteger(parsed) || parsed < 1) {
-        toast.error(t("settings.pricing.mustBePositiveInteger", { label: field.label }));
+      const parsed = parseNumberDraft(field, draft);
+      if (parsed === undefined) {
+        toast.error(
+          field.numberRange
+            ? t("settings.pricing.mustBeInRange", {
+                label,
+                max: field.numberRange.maxExclusive,
+                min: field.numberRange.min,
+              })
+            : t("settings.pricing.mustBePositiveInteger", { label }),
+        );
         return;
       }
       value = parsed;
@@ -296,14 +350,14 @@ const AllegroSettingsPage = () => {
       );
       toast.success(
         value === null
-          ? t("settings.pricing.toastCleared", { label: field.label })
-          : t("settings.pricing.toastSaved", { label: field.label }),
+          ? t("settings.pricing.toastCleared", { label })
+          : t("settings.pricing.toastSaved", { label }),
       );
     } catch (error) {
       toast.error(
         error instanceof Error
           ? error.message
-          : t("settings.pricing.toastSaveFailed", { label: field.label }),
+          : t("settings.pricing.toastSaveFailed", { label }),
       );
     } finally {
       setBusyField(undefined);
@@ -843,16 +897,17 @@ const ConfigFieldRow = ({
 }) => {
   const { t } = useTranslation("allegro");
   const chosen = field.choices?.find((choice) => choice.value === draft);
+  const copy = fieldCopy(t, field);
   return (
     <div className="flex flex-col gap-y-2 rounded-lg border px-3 py-3">
       <div className="flex items-center gap-x-2">
-        <span className="txt-compact-small-plus">{field.label}</span>
+        <span className="txt-compact-small-plus">{copy.label}</span>
         {field.locked ? (
           <StatusBadge color="red">{t("settings.pricing.lockedBadge")}</StatusBadge>
         ) : null}
       </div>
       <span className="text-ui-fg-subtle txt-compact-xsmall">
-        {field.description}
+        {copy.description}
       </span>
       {field.wiringCritical ? (
         <Alert variant="warning">{t("settings.pricing.wiringCriticalWarning")}</Alert>
@@ -881,7 +936,8 @@ const ConfigFieldRow = ({
             disabled={busy || field.locked}
             onChange={(changeEvent) => onChange(changeEvent.target.value)}
             placeholder={t("settings.pricing.leaveBlankPlaceholder")}
-            type={field.kind === "number" ? "number" : "text"}
+            inputMode={field.numberRange ? "decimal" : undefined}
+            type={field.kind === "number" && !field.numberRange ? "number" : "text"}
             value={draft}
           />
         )}
@@ -899,7 +955,7 @@ const ConfigFieldRow = ({
           {chosen.description}
         </span>
       ) : null}
-      {field.locked ? (
+      {field.locked && field.envVar ? (
         <OverrideLock envVar={field.envVar}>
           {t("settings.pricing.lockedTextPrefix")} <code>{field.effectiveValue}</code>{" "}
           {t("settings.pricing.lockedTextSuffix")}

@@ -2215,3 +2215,85 @@ describe("syncAllegroPrices: a mode change between guard and claim", () => {
     expect(summary.error).toContain("the pricing mode changed");
   });
 });
+
+describe("syncAllegroPrices: the minimum-margin store setting", () => {
+  // Net 100 at 23% VAT is 123 gross, standard commission 10%. Break-even 136.67 -> 137.
+  // A 1% margin needs P * (1 - 0.10 - 0.01) >= 123, so P >= 138.20 -> 139; at 138 the
+  // margin is 1.20 / 138 = 0.87%, at 139 it is 2.10 / 139 = 1.51%.
+
+  it("pushes the minimum-margin floor instead of break-even", async () => {
+    const { allegro, client } = await runWith({
+      live: [offerFixture({ id: "o1" })],
+      rows: [
+        { category_id: "cat-1", id: "row-1", offer_id: "o1", promoted: false, sku: "SKU-1" },
+      ],
+      syncOptions: { minMarginPercent: 1 },
+    });
+
+    expect(client.commands).toEqual([
+      { max: "500.00", min: "139.00", offerId: "o1", ruleId: "rule-standard" },
+    ]);
+    expect(allegro.pushes[0]).toMatchObject({ bound_floor: "139.00" });
+  });
+
+  it("keeps the break-even floor when the setting is 0", async () => {
+    const { client } = await runWith({
+      live: [offerFixture({ id: "o1" })],
+      rows: [
+        { category_id: "cat-1", id: "row-1", offer_id: "o1", promoted: false, sku: "SKU-1" },
+      ],
+      syncOptions: { minMarginPercent: 0 },
+    });
+
+    expect(client.commands).toEqual([
+      { max: "500.00", min: "137.00", offerId: "o1", ruleId: "rule-standard" },
+    ]);
+  });
+
+  it("skips with floor-above-srp rather than pushing an inverted range", async () => {
+    const { client, summary } = await runWith({
+      live: [offerFixture({ id: "o1" })],
+      rows: [
+        { category_id: "cat-1", id: "row-1", offer_id: "o1", promoted: false, sku: "SKU-1" },
+      ],
+      syncOptions: { minMarginPercent: 1 },
+      variants: [{ id: "v1", metadata: { srp: 139 }, sku: "SKU-1" }],
+    });
+
+    expect(summary.skippedCounts["floor-above-srp"]).toBe(1);
+    expect(summary.skippedCounts["invalid-bounds"]).toBe(0);
+    expect(client.commands).toEqual([]);
+  });
+
+  it("reports an offer under the margin floor in monitor mode", async () => {
+    const { client, summary } = await runWith({
+      live: [
+        offerFixture({ id: "o1", sellingMode: { price: { amount: "138.00", currency: "PLN" } } }),
+      ],
+      rows: [
+        { category_id: "cat-1", id: "row-1", offer_id: "o1", promoted: false, sku: "SKU-1" },
+      ],
+      syncOptions: { minMarginPercent: 1, pricingMode: "monitor" },
+    });
+
+    expect(summary.belowFloor).toBe(1);
+    expect(client.commands).toEqual([]);
+  });
+
+  it("applies the margin floor to a manual push", async () => {
+    const { client, container } = setup({
+      live: [offerFixture({ id: "o1" })],
+      rows: [
+        { category_id: "cat-1", id: "row-1", offer_id: "o1", promoted: false, sku: "SKU-1" },
+      ],
+      syncOptions: { minMarginPercent: 1 },
+    });
+
+    const result = await pushSingleAllegroOffer(container as never, "SKU-1", "operator");
+
+    expect(result.status).toBe("synced");
+    expect(client.commands).toEqual([
+      { max: "500.00", min: "139.00", offerId: "o1", ruleId: "rule-standard" },
+    ]);
+  });
+});

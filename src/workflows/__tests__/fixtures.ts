@@ -499,25 +499,40 @@ export const fakeContainer = (input: {
   };
 };
 
-/** A costs service stand-in: net costs by SKU, plus the break-even formula. */
+/**
+ * A costs service stand-in: net costs by SKU, plus the costs plugin's economics.
+ *
+ * Mirrors `@zanreal/medusa-product-costs`' `computeEconomics`: break-even and
+ * gross cost from the unrounded gross cost, and with a `sellingPrice` the
+ * grosze-rounded net income and `marginPct = netIncome / sellingPrice`, which is
+ * the margin the admin margin card shows and the minimum-margin floor is held to.
+ */
 export const fakeCostsService = (netCostBySku: Record<string, number>, vatRate = 0.23) => ({
   computeEconomics: ({
     netCost,
     commissionRate,
+    sellingPrice,
   }: {
     netCost?: number;
     commissionRate?: number;
+    sellingPrice?: number;
   }) => {
     if (netCost === undefined) {
       return Promise.resolve({});
     }
     const commission = commissionRate ?? 0;
-    if (commission >= 1) {
-      return Promise.resolve({});
-    }
     const gross = netCost * (1 + vatRate);
+    const round2 = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
+    const netIncome =
+      sellingPrice === undefined
+        ? undefined
+        : round2(sellingPrice - sellingPrice * commission - gross);
     return Promise.resolve({
-      breakEvenPrice: Math.round((gross / (1 - commission) + Number.EPSILON) * 100) / 100,
+      breakEvenPrice: commission >= 1 ? undefined : round2(gross / (1 - commission)),
+      grossCost: round2(gross),
+      marginPct:
+        netIncome === undefined || !sellingPrice ? undefined : netIncome / sellingPrice,
+      netIncome,
     });
   },
   getCostsBySkus: (skus: string[]) =>

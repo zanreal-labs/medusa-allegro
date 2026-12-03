@@ -1916,6 +1916,22 @@
           "enumItems": [],
           "mappedType": "text"
         },
+        "min_margin_percent": {
+          "name": "min_margin_percent",
+          "type": "real",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": true,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "enumItems": [],
+          "mappedType": "float"
+        },
         "orders_sync_enabled": {
           "name": "orders_sync_enabled",
           "type": "boolean",

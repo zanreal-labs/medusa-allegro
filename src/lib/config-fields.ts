@@ -63,6 +63,7 @@ export type ConfigFieldKey =
   | "srpMetadataKey"
   | "srpPriceListId"
   | "changeCap"
+  | "minMarginPercent"
   | "marketplaceId"
   | "salesChannelId"
   | "salesChannelName";
@@ -75,6 +76,7 @@ export type ConfigFieldColumn =
   | "srp_metadata_key"
   | "srp_price_list_id"
   | "change_cap"
+  | "min_margin_percent"
   | "marketplace_id"
   | "sales_channel_id"
   | "sales_channel_name";
@@ -83,8 +85,15 @@ export interface ConfigFieldMeta {
   key: ConfigFieldKey;
   /** The persisted column on `allegro_settings`. */
   column: ConfigFieldColumn;
-  /** The environment variable that hard-locks this field at runtime. */
-  envVar: string;
+  /**
+   * The environment variable that hard-locks this field at runtime, or `null` for a
+   * field that is purely a store setting.
+   *
+   * `null` is a deliberate answer, not a gap. A field like the minimum margin is
+   * company pricing policy: it belongs to whoever runs the store, is changed in the
+   * admin, and has no deployment-level value that could pin it against them.
+   */
+  envVar: string | null;
   /** What an operator is editing, named after what it does. */
   label: string;
   /** One line of what the field controls. */
@@ -99,6 +108,16 @@ export interface ConfigFieldMeta {
    * carries no empty option.
    */
   kind: "text" | "number" | "choice";
+  /**
+   * The accepted range of a `number` field that is not a positive integer.
+   *
+   * Absent means the original number rule: a positive integer (`change_cap`).
+   * Present means a decimal in `[min, maxExclusive)` with at most `decimals`
+   * fraction digits, which is what a percentage needs. The write route, the
+   * service and the admin all read this one description, so they cannot disagree
+   * about which values are valid.
+   */
+  numberRange?: { min: number; maxExclusive: number; decimals: number };
   /**
    * The closed set of values, for a `choice` field. Absent for the others.
    *
@@ -185,6 +204,17 @@ export const CONFIG_FIELDS: readonly ConfigFieldMeta[] = [
     wiringCritical: false,
   },
   {
+    column: "min_margin_percent",
+    description:
+      "Lowest margin, in percent of the gross selling price, the price floor may leave after the purchase cost, VAT and Allegro's commission. 0 keeps the floor at break-even.",
+    envVar: null,
+    key: "minMarginPercent",
+    kind: "number",
+    label: "Minimum margin (%)",
+    numberRange: { decimals: 2, maxExclusive: 100, min: 0 },
+    wiringCritical: false,
+  },
+  {
     column: "marketplace_id",
     description: "Marketplace the price-automation rule assignment targets.",
     envVar: "ALLEGRO_MARKETPLACE_ID",
@@ -214,3 +244,41 @@ export const CONFIG_FIELDS: readonly ConfigFieldMeta[] = [
     wiringCritical: false,
   },
 ] as const;
+
+/**
+ * The minimum margin a store gets until an operator sets one: 0%, which is the
+ * break-even floor this plugin has always used.
+ *
+ * Not a policy value. The policy lives in the `min_margin_percent` store setting;
+ * this is only what "nothing chosen yet" means, and it means "behave exactly as
+ * before the setting existed".
+ */
+export const DEFAULT_MIN_MARGIN_PERCENT = 0;
+
+/**
+ * Why a number is not acceptable for a `number` field, or `null` when it is.
+ *
+ * One validator for every caller - the write route, the service and the tests -
+ * so a value the route accepts is a value the service persists and the loop can
+ * honour. Returns a sentence rather than throwing so each caller raises its own
+ * error type.
+ */
+export const numberFieldError = (field: ConfigFieldMeta, value: number): string | null => {
+  if (!Number.isFinite(value)) {
+    return `\`${field.column}\` must be a finite number (got ${String(value)}).`;
+  }
+  const range = field.numberRange;
+  if (!range) {
+    return Number.isInteger(value) && value >= 1
+      ? null
+      : `\`${field.column}\` must be a positive integer or null (got ${value}). To stop price writes entirely, use a writer toggle instead of a cap of zero.`;
+  }
+  if (value < range.min || value >= range.maxExclusive) {
+    return `\`${field.column}\` must be at least ${range.min} and below ${range.maxExclusive}, or null to fall back to the default (got ${value}).`;
+  }
+  const scale = 10 ** range.decimals;
+  if (Math.abs(Math.round(value * scale) - value * scale) > 1e-6) {
+    return `\`${field.column}\` takes at most ${range.decimals} decimal places (got ${value}).`;
+  }
+  return null;
+};

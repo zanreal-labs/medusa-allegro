@@ -385,6 +385,7 @@ falls through to the `medusa-config.ts` option.
 | SRP source: metadata key           | `srp_metadata_key`         | `srpMetadataKey`           | `ALLEGRO_SRP_METADATA_KEY`         |
 | SRP source: price list id          | `srp_price_list_id`        | `srpPriceListId`           | `ALLEGRO_SRP_PRICE_LIST_ID`        |
 | Change cap                         | `change_cap`               | `changeCap`                | `ALLEGRO_CHANGE_CAP`               |
+| Minimum margin (%)                 | `min_margin_percent`       | none (store setting only)  | none                               |
 | Marketplace id (wiring-critical)   | `marketplace_id`           | `marketplaceId`            | `ALLEGRO_MARKETPLACE_ID`           |
 | Sales channel id (wiring-critical) | `sales_channel_id`         | `salesChannelId`           | `ALLEGRO_SALES_CHANNEL_ID`         |
 | Sales channel name                 | `sales_channel_name`       | `salesChannelName`         | `ALLEGRO_SALES_CHANNEL_NAME`       |
@@ -858,7 +859,12 @@ range a pushed price has to sit inside in `fixed_price`, and as the report in `m
   [`@zanreal/medusa-product-costs`](https://github.com/zanreal-labs/medusa-product-costs)
   (a **soft** dependency, resolved lazily), and the commission rate from
   `allegro_category_rate` selected by the offer's category **and its promotion
-  state**. Ceiled to a whole unit, because the managed rules require it.
+  state**. Ceiled to a whole unit, because the managed rules require it. When the
+  store sets **Minimum margin (%)** in the admin (`min_margin_percent`, a store
+  setting with no plugin option), the floor is instead the lowest whole-unit price
+  whose margin, as the costs module computes it for the product margin card, is at
+  least that percentage; it is skipped with `floor-above-srp` when that reaches
+  the SRP.
 - **The ceiling** is the SRP, from `srpMetadataKey` or `srpPriceListId`. A price-list SRP
   is matched to the offer's **own currency**, and there is deliberately no conversion: a
   converted ceiling would depend on a rate this plugin does not have and cannot audit, so
@@ -873,7 +879,8 @@ since each run's price becomes the next run's ceiling. The skip reasons, in the
 order the ladder reports them:
 
 `not-linked`, `sync-disabled`, `status-unknown`, `offer-not-active`,
-`promotion-unresolved`, `missing-break-even`, `missing-srp`, `invalid-bounds`.
+`promotion-unresolved`, `missing-break-even`, `missing-srp`, `invalid-bounds`,
+`floor-above-srp`.
 
 Fixed-price mode adds two of its own, for the two ways a Medusa price can fail to be a
 usable Allegro price: `missing-medusa-price` (the variant has no price in the offer's

@@ -92,6 +92,20 @@ const AllegroSettings = model.define("allegro_settings", {
    * `marketplaceIdEnvOverride` in `src/lib/options.ts`.
    */
   marketplace_id: model.text().nullable(),
+  /**
+   * The lowest margin, in percent, the price floor may leave: company pricing
+   * policy, set by the operator in the admin.
+   *
+   * Unlike the fields above it has NO plugin option and NO environment lock, on
+   * purpose: how much a store insists on earning is a decision about the business,
+   * not about the deployment, so the only place it lives is this row. `null` means
+   * nothing has been chosen and reads as 0%, which is the break-even floor the
+   * plugin used before the setting existed. Validated on write to `0 <= x < 100`
+   * with at most two decimals; a `real` column because that is all the precision a
+   * two-decimal percentage needs, and the value is rounded back to two places on
+   * read.
+   */
+  min_margin_percent: model.float().nullable(),
   /** When the order event journal is drained into Medusa orders. Defaults OFF. */
   orders_sync_enabled: model.boolean().default(false),
   /**

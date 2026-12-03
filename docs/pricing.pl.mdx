@@ -45,6 +45,22 @@ opcjonalnie. Wtyczka powstawała przeciwko
 z każdym modułem udostępniającym ten sam odczyt. Stawka prowizji pochodzi z `allegro_category_rate`, wybierana po
 kategorii oferty **i jej stanie promocji**.
 
+### Minimalna marża
+
+Sklep może wymagać więcej niż progu rentowności. **Minimalna marża (%)** w
+Ustawieniach > Allegro to ustawienie sklepu, a nie opcja wtyczki: jest zapisana w
+bazie, zmienia się ją w panelu i działa od najbliższego uruchomienia albo ręcznej
+wysyłki. Puste pole lub 0 zostawia próg na poziomie rentowności.
+
+Przy ustawionej minimalnej marży `m` próg to najniższa cena brutto w pełnych
+złotych `P`, przy której marża liczona przez moduł kosztów,
+`computeEconomics({ sellingPrice: P }).marginPct`, wynosi co najmniej `m`. To ta
+sama liczba, którą pokazuje karta marży produktu, więc przy tym progu karta pokaże
+co najmniej `m`. Wyznacza się ją ze wzoru `kosztBrutto / (1 - stawkaProwizji - m)`,
+sprawdza na `marginPct` i schodzi do najniższej pełnej kwoty, która przechodzi.
+Nigdy nie spada poniżej `ceil(próg rentowności)`. Gdy dochodzi do SRP, oferta jest
+pomijana z powodem `floor-above-srp`, zamiast dostać pusty lub odwrócony przedział.
+
 ### Sufit
 
 SRP, odczytywane albo z `srpMetadataKey` (klucz w metadanych wariantu, z odwrotem
@@ -72,7 +88,7 @@ Powody pominięcia, w kolejności, w jakiej raportuje je drabina:
 ```text
 not-linked  ->  sync-disabled  ->  status-unknown  ->  offer-not-active
             ->  promotion-unresolved  ->  missing-break-even
-            ->  missing-srp  ->  invalid-bounds
+            ->  missing-srp  ->  invalid-bounds  ->  floor-above-srp
 ```
 
 Kolejność **jest** raportowanym powodem i tak ma być. Niepowiązane SKU raportuje

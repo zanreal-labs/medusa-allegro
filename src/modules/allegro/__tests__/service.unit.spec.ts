@@ -131,6 +131,7 @@ interface SettingsRow {
   srp_metadata_key: string | null;
   srp_price_list_id: string | null;
   change_cap: number | null;
+  min_margin_percent?: number | null;
   marketplace_id: string | null;
   sales_channel_id: string | null;
   sales_channel_name: string | null;
@@ -923,7 +924,7 @@ describe("getConfigFieldStates", () => {
         persistedValue: "admin-marketplace",
         wiringCritical: true,
       });
-      expect(states).toHaveLength(9);
+      expect(states).toHaveLength(10);
     } finally {
       if (previous === undefined) {
         delete process.env.ALLEGRO_MARKETPLACE_ID;
@@ -1030,6 +1031,63 @@ describe("updateSettings - configuration field writes", () => {
     );
 
     await expect(service.updateSettings({ change_cap: 5 })).resolves.toBeDefined();
+  });
+});
+
+describe("min_margin_percent - a store setting, not a plugin option", () => {
+  it("reads as 0% until an operator sets it, with no env lock and no config default", async () => {
+    const service = makeService(fakeTable(), validOptions(), undefined, fakeSettings());
+
+    expect((await service.getSyncOptions()).minMarginPercent).toBe(0);
+    const field = (await service.getConfigFieldStates()).find(
+      (state) => state.key === "minMarginPercent",
+    );
+    expect(field).toMatchObject({
+      column: "min_margin_percent",
+      effectiveValue: 0,
+      envOverride: null,
+      envVar: null,
+      kind: "number",
+      locked: false,
+      persistedValue: null,
+    });
+  });
+
+  it("round-trips through updateSettings into the next getSyncOptions", async () => {
+    const settings = fakeSettings();
+    const service = makeService(fakeTable(), validOptions(), undefined, settings);
+
+    await service.updateSettings({ min_margin_percent: 1 });
+
+    expect(settings.rows[0]?.min_margin_percent).toBe(1);
+    expect((await service.getSyncOptions()).minMarginPercent).toBe(1);
+
+    await service.updateSettings({ min_margin_percent: null });
+
+    expect((await service.getSyncOptions()).minMarginPercent).toBe(0);
+  });
+
+  it("rounds the real column's binary noise back to two decimals", async () => {
+    const service = makeService(
+      fakeTable(),
+      validOptions(),
+      undefined,
+      fakeSettings({ min_margin_percent: 1.100000023841858 }),
+    );
+
+    expect((await service.getSyncOptions()).minMarginPercent).toBe(1.1);
+    const field = (await service.getConfigFieldStates()).find(
+      (state) => state.key === "minMarginPercent",
+    );
+    expect(field?.persistedValue).toBe(1.1);
+  });
+
+  it.each([[100], [-1], [1.005]])("rejects %p written straight through the service", async (value) => {
+    const service = makeService(fakeTable(), validOptions(), undefined, fakeSettings());
+
+    await expect(service.updateSettings({ min_margin_percent: value })).rejects.toBeInstanceOf(
+      MedusaError,
+    );
   });
 });
 

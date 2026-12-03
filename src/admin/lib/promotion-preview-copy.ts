@@ -140,6 +140,7 @@ export const THIN_MARGIN_PCT = 0.05;
  * disappearing from the table.
  */
 export const SKIP_REASON_PL: Record<string, string> = {
+  "floor-above-srp": "Minimalna marża wymaga ceny wyższej niż SRP.",
   "invalid-bounds": "Próg opłacalności nie jest niższy od SRP, nie ma z czego dać rabatu.",
   "missing-break-even": "Uzupełnij koszt zakupu i prowizję Allegro.",
   "missing-srp": "Uzupełnij cenę SRP.",

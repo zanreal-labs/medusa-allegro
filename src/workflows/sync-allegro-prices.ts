@@ -52,10 +52,10 @@ import type AllegroModuleService from "../modules/allegro/service";
 import { listEligibleVariants } from "./lib/catalog";
 import { listAllOffers } from "./lib/offers";
 import type { OfferListing } from "./lib/offers";
-import type { SrpSource } from "./lib/pricing";
+import type { PriceFloorInputs, SrpSource } from "./lib/pricing";
 import {
-  buildBreakEvenResolver,
   buildCategoryRates,
+  buildFloorResolver,
   buildSrpBySku,
   buildVariantPriceBySku,
   resolveCommissionFraction,
@@ -794,7 +794,8 @@ interface PlanningInputs {
    */
   promoRulesBySku?: Map<string, PromoRuleOverride>;
   categoryRates: ReturnType<typeof buildCategoryRates>;
-  breakEvenFor: (sku: string, commission: number | undefined) => Promise<number | undefined>;
+  /** Break-even and, when the store set one, minimum-margin floor per SKU. */
+  floorFor: (sku: string, commission: number | undefined) => Promise<PriceFloorInputs>;
   srp: SrpSource;
   /** The Medusa price per SKU per currency; the number fixed-price mode pushes. */
   variantPrices: Map<string, Map<string, number>>;
@@ -844,8 +845,8 @@ const resolveOfferBounds = async (
   // break-even. The eligibility gate below refuses the offer regardless, so this was latent
   // rather than live - and latent is exactly how it comes back.
   const commission = resolveCommissionFraction(inputs.categoryRates, row.category_id, promoted);
-  const breakEven =
-    promoted === undefined ? undefined : await inputs.breakEvenFor(row.sku, commission);
+  const floorInputs: PriceFloorInputs =
+    promoted === undefined ? {} : await inputs.floorFor(row.sku, commission);
 
   // The offer's own currency, resolved BEFORE eligibility because the SRP ceiling is
   // currency-specific: a price-list SRP in another currency is not a usable ceiling for this
@@ -853,7 +854,8 @@ const resolveOfferBounds = async (
   const currency = row.price_currency ?? offer.sellingMode?.price?.currency ?? "PLN";
 
   const eligibility = evaluateSyncEligibility({
-    breakEvenPrice: breakEven,
+    breakEvenPrice: floorInputs.breakEvenPrice,
+    minMarginFloor: floorInputs.marginFloor,
     offerLinked: true,
     offerStatus: offer.publication?.status as OfferStatus | undefined,
     priceSyncEnabled: opts.ignoreDisabled ? true : (row.price_sync_enabled ?? true),
@@ -1088,18 +1090,24 @@ const resolvePlanningInputs = async (
   warnOnMissingSrpSource(logger, options);
   warnOnUnscopedCatalogue(logger, options, "prices");
   const variants = await listEligibleVariants(container, options);
-  const [rateRows, srpSource, lastBounds, breakEvenFor] = await Promise.all([
+  const [rateRows, srpSource, lastBounds, floorFor] = await Promise.all([
     allegro.listAllegroCategoryRates({}) as Promise<Record<string, unknown>[]>,
     buildSrpBySku(container, variants, options),
     fetchLastSuccessfulBounds(allegro, logger),
-    buildBreakEvenResolver(resolveCostsService(container, options.costsModuleKey), skus),
+    // The minimum margin is the store setting, read fresh with the rest of this
+    // run's options, so an admin change applies from the very next run or push.
+    buildFloorResolver(
+      resolveCostsService(container, options.costsModuleKey),
+      skus,
+      options.minMarginPercent ?? 0,
+    ),
   ]);
 
   return {
     inputs: {
-      breakEvenFor,
       categoryRates: buildCategoryRates(rateRows),
       ...(expectedIds ? { expectedIds } : {}),
+      floorFor,
       lastBounds,
       readBounds: createBoundsReader(client, options.marketplaceId, lastBounds, logger),
       ruleNames,
@@ -1302,7 +1310,7 @@ export const syncAllegroPrices = async (
         // nothing to stamp - and running that machinery over an empty batch would
         // report a clean write run that never happened.
         logger.info(
-          `[allegro-prices] monitor mode: ${summary.monitored} offer(s) priced, ${summary.belowFloor} below the break-even floor, ${summary.aboveCeiling} above the SRP ceiling. Nothing was sent to Allegro.`,
+          `[allegro-prices] monitor mode: ${summary.monitored} offer(s) priced, ${summary.belowFloor} below the price floor, ${summary.aboveCeiling} above the SRP ceiling. Nothing was sent to Allegro.`,
         );
         return {
           outcome: {

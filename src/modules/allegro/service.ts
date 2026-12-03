@@ -11,6 +11,8 @@ import { AllegroOAuth } from "../../lib/allegro/oauth";
 import type { PersistedToken } from "../../lib/allegro/types";
 import {
   CONFIG_FIELDS,
+  DEFAULT_MIN_MARGIN_PERCENT,
+  numberFieldError,
   resolveEffectiveConfigValue,
 } from "../../lib/config-fields";
 import type {
@@ -78,6 +80,23 @@ import AllegroSyncState from "./models/allegro-sync-state";
  * two rows behind, and every read targets the same key.
  */
 export const ALLEGRO_SETTINGS_ID = "algset_singleton";
+
+/**
+ * Read a stored minimum margin as a percentage the floor maths can use.
+ *
+ * Rounded to two places because the column is a `real`: 1.1 comes back as
+ * 1.100000023841858, and that tail must not move a floor. Anything that is not a
+ * finite number inside `[0, 100)` reads as the default (break-even) rather than
+ * throwing on every price run; the write path rejects such a value loudly, which
+ * is where an operator can act on it.
+ */
+export const coerceMinMarginPercent = (value: unknown): number => {
+  const parsed = typeof value === "string" ? Number(value) : value;
+  if (typeof parsed !== "number" || !Number.isFinite(parsed) || parsed < 0 || parsed >= 100) {
+    return DEFAULT_MIN_MARGIN_PERCENT;
+  }
+  return Math.round(parsed * 100) / 100;
+};
 
 /** The distinct sync loops, each with its own state row, claim and kill switch. */
 export const ALLEGRO_SYNC_PROVIDERS = {
@@ -153,6 +172,7 @@ export interface AllegroSettingsRow {
   srp_metadata_key: string | null;
   srp_price_list_id: string | null;
   change_cap: number | null;
+  min_margin_percent: number | null;
   marketplace_id: string | null;
   sales_channel_id: string | null;
   sales_channel_name: string | null;
@@ -194,8 +214,10 @@ export interface AllegroConfigFieldState {
   column: ConfigFieldColumn;
   label: string;
   description: string;
-  envVar: string;
+  /** `null` for a field that is purely a store setting and cannot be env-locked. */
+  envVar: string | null;
   kind: "text" | "number" | "choice";
+  numberRange?: { min: number; maxExclusive: number; decimals: number };
   choices?: readonly { value: string; label: string; description: string }[];
   wiringCritical: boolean;
   persistedValue: string | number | null;
@@ -226,6 +248,7 @@ export type AllegroSettingsPatch = Partial<
   srp_metadata_key?: string | null;
   srp_price_list_id?: string | null;
   change_cap?: number | null;
+  min_margin_percent?: number | null;
   marketplace_id?: string | null;
   sales_channel_id?: string | null;
   sales_channel_name?: string | null;
@@ -265,6 +288,12 @@ export interface AllegroSyncOptions {
   costsModuleKey: string;
   invoiceModuleKey: string;
   marketplaceId: string;
+  /**
+   * The lowest margin, in percent of the gross price, the price floor may leave.
+   * 0 means the floor is the break-even price. Read from the `min_margin_percent`
+   * store setting on every call; there is no plugin option for it.
+   */
+  minMarginPercent: number;
   regionId?: string;
   salesChannelId?: string;
   salesChannelName?: string;
@@ -438,6 +467,9 @@ class AllegroModuleService extends MedusaService({
       marketplaceId:
         (resolved.marketplaceId.effectiveValue as string | null) ??
         o.marketplaceId,
+      minMarginPercent: coerceMinMarginPercent(
+        resolved.minMarginPercent.effectiveValue,
+      ),
       // Coerced rather than cast: the column is free text, so a row written by an
       // older build, by hand, or by a future mode this build does not know about
       // must read as the default instead of steering the loop with a value it
@@ -709,6 +741,8 @@ class AllegroModuleService extends MedusaService({
       automationRuleStandard: automationRuleStandardEnvOverride(),
       changeCap: changeCapEnvOverride(),
       marketplaceId: marketplaceIdEnvOverride(),
+      // A store setting only: company pricing policy has no deployment-level lock.
+      minMarginPercent: undefined,
       pricingMode: pricingModeEnvOverride(),
       salesChannelId: salesChannelIdEnvOverride(),
       salesChannelName: salesChannelNameEnvOverride(),
@@ -734,6 +768,9 @@ class AllegroModuleService extends MedusaService({
       automationRuleStandard: o.automationRules?.standard ?? null,
       changeCap: o.changeCap,
       marketplaceId: o.marketplaceId,
+      // Not a `medusa-config.ts` value: the plugin has no option for it. This is
+      // only what "nothing chosen" means - the break-even floor.
+      minMarginPercent: DEFAULT_MIN_MARGIN_PERCENT,
       pricingMode: o.pricingMode ?? DEFAULT_PRICING_MODE,
       salesChannelId: o.salesChannelId ?? null,
       salesChannelName: o.salesChannelName ?? null,
@@ -777,7 +814,15 @@ class AllegroModuleService extends MedusaService({
       }
     >;
     for (const meta of CONFIG_FIELDS) {
-      const persistedValue = settings[meta.column] ?? null;
+      const stored = settings[meta.column] ?? null;
+      // A decimal field lives in a `real` column, which hands back binary noise
+      // (1.1 reads as 1.100000023841858). Rounded to the field's own precision so
+      // the admin shows what the operator typed.
+      const persistedValue =
+        meta.numberRange && stored !== null && Number.isFinite(Number(stored))
+          ? Math.round(Number(stored) * 10 ** meta.numberRange.decimals) /
+            10 ** meta.numberRange.decimals
+          : stored;
       const envOverride = overrides[meta.key] ?? null;
       const configDefault = defaults[meta.key] ?? null;
       result[meta.key] = {
@@ -840,6 +885,26 @@ class AllegroModuleService extends MedusaService({
           MedusaError.Types.INVALID_DATA,
           `\`pricing_mode\` must be one of ${PRICING_MODE_VALUES.join(", ")}, or null to fall back to the configured default (got "${String(patch.pricing_mode)}").`,
         );
+      }
+    }
+
+    // Number fields are range-checked here too, for the same reason: a margin of
+    // 150% or a cap of -1 written straight through the service would otherwise reach
+    // the loop.
+    for (const field of CONFIG_FIELDS) {
+      if (field.kind !== "number" || !(field.column in patch)) {
+        continue;
+      }
+      const value = patch[field.column as keyof AllegroSettingsPatch];
+      if (value === null || value === undefined) {
+        continue;
+      }
+      const problem =
+        typeof value === "number"
+          ? numberFieldError(field, value)
+          : `\`${field.column}\` must be a number or null (got ${typeof value}).`;
+      if (problem) {
+        throw new MedusaError(MedusaError.Types.INVALID_DATA, problem);
       }
     }
 
