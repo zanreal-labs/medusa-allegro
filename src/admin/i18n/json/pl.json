@@ -111,7 +111,7 @@
       "mustBeInRange": "{{label}}: podaj liczbę co najmniej {{min}} i mniejszą niż {{max}}, z najwyżej dwoma miejscami po przecinku.",
       "minMargin": {
         "label": "Minimalna marża (%)",
-        "description": "Dolna granica ceny na Allegro zostawi co najmniej tyle marży, liczonej tak samo jak na karcie marży produktu: od ceny brutto, po odjęciu kosztu zakupu, VAT i prowizji Allegro. 0 oznacza próg rentowności."
+        "description": "Najniższa cena na Allegro zostawi co najmniej tę marżę. 0 to próg rentowności."
       },
       "toastCleared": "{{label}} wyczyszczone. Wraca do wartości domyślnej, z jaką zainstalowano wtyczkę.",
       "toastSaved": "Zapisano: {{label}}.",

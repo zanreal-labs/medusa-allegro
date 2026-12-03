@@ -109,7 +109,7 @@
       "mustBeInRange": "{{label}} must be at least {{min}} and below {{max}}, with at most two decimal places.",
       "minMargin": {
         "label": "Minimum margin (%)",
-        "description": "The Allegro price floor leaves at least this margin, measured the way the product margin card measures it: on the gross price, after the purchase cost, VAT and the Allegro commission. 0 keeps the floor at break-even."
+        "description": "The lowest Allegro price keeps at least this margin. 0 means break-even."
       },
       "toastCleared": "{{label}} cleared. It falls back to the default this plugin was installed with.",
       "toastSaved": "Saved {{label}}.",
