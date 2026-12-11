@@ -42,6 +42,7 @@ describe("resolveAllegroOptions", () => {
     // `profile:read` is what lets the admin name the account it connected to
     // instead of showing "unknown".
     expect(DEFAULT_SCOPES.split(" ")).toEqual([
+      "allegro:api:billing:read",
       "allegro:api:sale:offers:read",
       "allegro:api:sale:offers:write",
       "allegro:api:orders:read",

@@ -474,6 +474,34 @@ Gdy zapis jest wyłączony, powód trafia na wiersz zamówienia, a nie tylko do 
 ma faktury przy zamówieniu” wygląda z zewnątrz identycznie jak zepsuta integracja, a
 wyłączony zapis to jedyne wyjaśnienie, którego nikt nie zgaduje.
 
+## Opłaty Allegro przy każdym zamówieniu
+
+Każdy wiersz zamówienia Allegro niesie to, co Allegro za nie pobrało: `fee_gross` (to, co
+schodzi z salda Allegro, z VAT), `fee_net` (koszt do zaksięgowania), `fee_breakdown`
+(według rodzaju opłaty) i `fee_source`. Wypełnia je co godzinę pętla `fees`
+(`ALLEGRO_FEES_SYNC_CRON`, domyślnie `17 * * * *`), najwyżej 50 zamówień na
+uruchomienie, bez żadnego zapisu w Allegro.
+
+- **`billing`** - suma z `GET /billing/billing-entries?order.id=...`. To rzeczywista kwota
+  i zastępuje szacunek, gdy tylko Allegro naliczy opłaty za zamówienie. Zamówienie z
+  naliczonymi opłatami jest czytane ponownie raz dziennie przez 60 dni, żeby zwrot
+  prowizji po zwrocie towaru też trafił na wiersz.
+- **`estimate`** - do tego czasu, z formularza zamówienia i stawek kategorii. Stawka
+  publikowana przez Allegro zawiera VAT (9,84% to 8% plus 23% VAT), więc stawka x cena
+  to opłata brutto, a `fee_net` to ta kwota podzielona przez 1,23. Allegro zaokrągla
+  prowizję od sztuki w górę do grosza i mnoży przez liczbę sztuk; szacunek robi tak samo.
+  Te zasady zgodziły się co do grosza z czterema miesiącami faktur za opłaty prawdziwego
+  sprzedawcy.
+
+Odczyt opłat wymaga `allegro:api:billing:read`, które jest teraz w domyślnych
+uprawnieniach. Połączenie sprzed tej zmiany dalej szacuje, a wiersz `fees` na stronie
+ustawień mówi dlaczego; włącz uprawnienie do rozliczeń w aplikacji Allegro i naciśnij
+**Połącz ponownie**.
+
+**Opłaty bez zamówienia** - stałe opłaty miesięczne - nie pasują do żadnego zamówienia.
+`GET /admin/allegro/fees?month=RRRR-MM` sumuje cały miesiąc rozliczeń (czas polski, jak
+na fakturze Allegro) według rodzaju, z podziałem na `orders` i `nonOrder`.
+
 ## Narzędzia operatora
 
 **Zamówienie w kwarantannie.** Lista kwarantanny na stronie zamówień niesie przy każdym

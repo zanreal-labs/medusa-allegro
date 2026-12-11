@@ -458,6 +458,30 @@ only logged. "The invoice is not on the order" looks identical to a broken
 integration from outside, and a disarmed writer is the one explanation nobody
 guesses.
 
+## Allegro's fee on each order
+
+Every Allegro order row carries what Allegro charged for it: `fee_gross` (what leaves
+the Allegro balance, VAT included), `fee_net` (the cost to book), `fee_breakdown` (by fee
+type) and `fee_source`. The `fees` loop fills them hourly (`ALLEGRO_FEES_SYNC_CRON`,
+default `17 * * * *`), reading at most 50 orders a run and writing nothing to Allegro.
+
+- **`billing`** - summed from `GET /billing/billing-entries?order.id=...`. This is the real
+  figure, and it replaces the estimate as soon as Allegro has billed the order. A billed
+  order is re-read once a day for 60 days, so a commission refund after a return lands.
+- **`estimate`** - until then, from the checkout form and the category rates. The rate
+  Allegro publishes is VAT-inclusive (9.84% is 8% plus 23% VAT), so rate x price is the
+  gross fee and `fee_net` is that over 1.23. Allegro rounds the commission per unit up to
+  the grosz and multiplies by the quantity; the estimate does the same. These rules
+  matched four months of a real seller's fee invoices to the grosz.
+
+Reading billing needs `allegro:api:billing:read`, now in the default scopes. A connection
+made before that keeps estimating, and the `fees` row on the settings page says why;
+enable the billing permission on the Allegro app and press **Reconnect**.
+
+**Fees with no order behind them** - flat monthly charges - cannot sit on any order.
+`GET /admin/allegro/fees?month=YYYY-MM` sums a whole month of billing (Polish time, as
+Allegro invoices it) by type, split into `orders` and `nonOrder`.
+
 ## Operator tools
 
 **A quarantined order.** The Orders page quarantine list carries each entry's

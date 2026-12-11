@@ -147,6 +147,7 @@
       "noRunRecorded": "brak zapisanego uruchomienia",
       "noCountersRecorded": "brak zapisanych liczników",
       "providerDescription": {
+        "fees": "Zapisuje opłaty Allegro przy każdym zamówieniu: rzeczywiste, gdy Allegro je naliczy, a do tego czasu szacunek. Tylko do odczytu.",
         "offers": "Dopasowuje SKU do ofert, sprawdza stan promocji, wykrywa kategorie. Tylko do odczytu.",
         "orders": "Przenosi zdarzenia z dziennika zamówień do zamówień Medusy.",
         "price-automation": "Obserwuje regułę cenową każdej oferty i jej dryf. Tylko do odczytu.",

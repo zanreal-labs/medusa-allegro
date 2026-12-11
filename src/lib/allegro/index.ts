@@ -21,6 +21,7 @@ export {
 export type {
   AllegroAddress,
   AllegroAppIdentity,
+  AllegroBillingEntry,
   AllegroBuyerAddress,
   AllegroCategory,
   AllegroCheckoutForm,
@@ -48,6 +49,7 @@ export type {
   CheckoutFormInvoice,
   CheckoutFormInvoices,
   CreatedCheckoutFormInvoice,
+  ListBillingEntriesParams,
   ListCheckoutFormsParams,
   ListOffersParams,
   ListOrderEventsParams,

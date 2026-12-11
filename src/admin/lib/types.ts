@@ -7,7 +7,7 @@
  * `src/api/admin/allegro`, and the routes' own tests are what keep them honest.
  */
 
-export type SyncProvider = "offers" | "price-automation" | "prices" | "stock" | "orders";
+export type SyncProvider = "offers" | "price-automation" | "prices" | "stock" | "orders" | "fees";
 
 export type SyncStatus = "idle" | "running" | "ok" | "error";
 

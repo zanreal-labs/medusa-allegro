@@ -41,11 +41,11 @@ A trailing slash difference is a failed connection, not a warning.
 integration. It ends up in the User-Agent that Allegro's support reads when they
 want to know who is hammering their API.
 
-**Grant the scopes you configured.** The default is offer read, offer write and
-order read:
+**Grant the scopes you configured.** The default is billing read, offer read and
+write, order read and write, and profile read:
 
 ```text
-allegro:api:sale:offers:read allegro:api:sale:offers:write allegro:api:orders:read
+allegro:api:billing:read allegro:api:sale:offers:read allegro:api:sale:offers:write allegro:api:orders:read allegro:api:orders:write allegro:api:profile:read
 ```
 
 Drop `:write` if you only ever want to observe. The plugin then reports the

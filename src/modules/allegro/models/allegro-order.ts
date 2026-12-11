@@ -64,6 +64,25 @@ const AllegroOrder = model.define("allegro_order", {
   conflict: model.enum(["total-mismatch"]).nullable(),
   /** Human-readable detail for `conflict`: both figures, and the benign-cause hint. */
   conflict_detail: model.text().nullable(),
+  /**
+   * Allegro's fees for this order by type: `[{ type_id, type_name, gross, net, count }]`.
+   * One `SUC` line for an estimate; the summed billing entries once Allegro has billed.
+   */
+  fee_breakdown: model.json().nullable(),
+  /** When the fees loop last looked at this order. */
+  fee_checked_at: model.dateTime().nullable(),
+  /**
+   * Allegro's fees for this order including VAT (decimal string, a cost is positive): what
+   * leaves the Allegro balance. See `fee_net` for the cost a VAT payer bears.
+   */
+  fee_gross: model.text().nullable(),
+  /** `fee_gross` without VAT: the cost to book. */
+  fee_net: model.text().nullable(),
+  /**
+   * `estimate` - from the category rate, until Allegro bills the order; `billing` - summed
+   * from `GET /billing/billing-entries`. Null until the fees loop reaches the order.
+   */
+  fee_source: model.text().nullable(),
   /** ISO currency of `total_to_pay`, verbatim from Allegro. */
   currency: model.text().nullable(),
   /**

@@ -92,6 +92,7 @@ const findConfigField = (
  * anything, and should I worry?".
  */
 const PROVIDER_COUNTERS: Record<string, string[]> = {
+  fees: ["billed", "estimated", "noRate", "failed"],
   offers: ["offersListed", "matched", "unlinked", "unmatchedVariants"],
   orders: ["eventsRead", "refreshed", "statusChanged", "failed"],
   "price-automation": ["scanned", "drift", "transitions"],

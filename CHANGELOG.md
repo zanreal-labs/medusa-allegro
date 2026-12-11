@@ -12,7 +12,24 @@ is judged on what it does to offers and orders, not on which files moved.
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+
+- **Allegro's real fee on every order.** A new hourly `fees` loop stores `fee_gross`,
+  `fee_net`, `fee_breakdown` and `fee_source` on each Allegro order row: summed from
+  `GET /billing/billing-entries` once Allegro has billed the order, an estimate until then.
+  `GET /admin/allegro/orders` returns them, so a bookkeeping tool can stop computing its own.
+- `GET /admin/allegro/fees?month=YYYY-MM`: a month of Allegro billing by fee type, split into
+  fees with an order behind them and flat fees with none.
+- `allegro:api:billing:read` in the default scopes. Read-only. An existing connection keeps
+  working without it - the fees loop estimates and says so - until the Allegro app has the
+  billing permission and the account is reconnected.
+
+### Fixed
+
+- **The fee estimate now matches Allegro's invoices.** The category rate is VAT-inclusive
+  (9.84% is 8% net plus 23% VAT): rate x price is the gross fee, and the net cost is that
+  over 1.23. Allegro also rounds the commission per unit up to the grosz. Both rules are
+  applied, and they reproduced four months of a real seller's fee invoices to the grosz.
 
 ## [2.0.0] - 2026-11-22
 

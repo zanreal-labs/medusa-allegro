@@ -5,12 +5,13 @@ import { runOfferDiscovery } from "../../../../workflows/discover-allegro-offers
 import { drainAllegroOrders } from "../../../../workflows/drain-allegro-orders";
 import { pushAllegroStock } from "../../../../workflows/push-allegro-stock";
 import { runPriceAutomationMonitor } from "../../../../workflows/run-price-automation-monitor";
+import { syncAllegroOrderFees } from "../../../../workflows/sync-allegro-order-fees";
 import { syncAllegroPrices } from "../../../../workflows/sync-allegro-prices";
 
 /**
  * POST /admin/allegro/sync
  *
- * `{ "provider": "offers" | "price-automation" | "prices" | "stock" | "orders" }`.
+ * `{ "provider": "offers" | "price-automation" | "prices" | "stock" | "orders" | "fees" }`.
  * Runs one loop now.
  *
  * Safe to press at any time, and safe to press twice: every loop takes the same
@@ -47,6 +48,10 @@ export async function POST(req: MedusaRequest, res: MedusaResponse): Promise<voi
     }
     case ALLEGRO_SYNC_PROVIDERS.ORDERS: {
       res.json({ provider, result: await drainAllegroOrders(req.scope) });
+      return;
+    }
+    case ALLEGRO_SYNC_PROVIDERS.FEES: {
+      res.json({ provider, result: await syncAllegroOrderFees(req.scope) });
       return;
     }
     default: {

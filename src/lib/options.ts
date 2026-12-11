@@ -288,8 +288,14 @@ export const DEFAULT_REDIRECT_PATH = "/admin/allegro/oauth/callback";
  * `orders:write` covers the fulfillment write-back and invoice attachment. Both
  * stay off until an operator arms them, but the grant has to exist before they
  * can be armed, and asking for it later means a second trip through consent.
+ *
+ * `billing:read` lets the fees loop store what Allegro really charged for each order
+ * instead of an estimate. Read-only. Without it the loop keeps estimating and says so.
+ * The Allegro app itself must have the billing permission enabled in the developer
+ * portal, or Allegro refuses the consent screen for the whole scope list.
  */
 export const DEFAULT_SCOPES = [
+  "allegro:api:billing:read",
   "allegro:api:sale:offers:read",
   "allegro:api:sale:offers:write",
   "allegro:api:orders:read",

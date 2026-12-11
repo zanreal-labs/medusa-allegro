@@ -127,6 +127,7 @@ export const coerceMinMarginPercent = (value: unknown): number => {
 
 /** The distinct sync loops, each with its own state row, claim and kill switch. */
 export const ALLEGRO_SYNC_PROVIDERS = {
+  FEES: "fees",
   OFFERS: "offers",
   ORDERS: "orders",
   PRICES: "prices",

@@ -42,11 +42,11 @@ przeczytać o integracji albo skontaktować z jej właścicielem. Ten adres ląd
 nagłówku `User-Agent`, który czyta wsparcie Allegro, gdy chce ustalić, kto dobija
 się do ich API.
 
-**Przyznaj uprawnienia, które skonfigurowałeś.** Domyślnie są to odczyt ofert,
-zapis ofert i odczyt zamówień:
+**Przyznaj uprawnienia, które skonfigurowałeś.** Domyślnie są to odczyt rozliczeń,
+odczyt i zapis ofert, odczyt i zapis zamówień oraz odczyt profilu:
 
 ```text
-allegro:api:sale:offers:read allegro:api:sale:offers:write allegro:api:orders:read
+allegro:api:billing:read allegro:api:sale:offers:read allegro:api:sale:offers:write allegro:api:orders:read allegro:api:orders:write allegro:api:profile:read
 ```
 
 Jeśli chcesz tylko obserwować, usuń `:write`. Wtyczka pokaże wtedy w panelu, że

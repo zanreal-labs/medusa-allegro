@@ -545,6 +545,34 @@ export interface OfferFeePreviewResponse {
 }
 
 /**
+ * One entry of `GET /billing/billing-entries`: a fee Allegro charged (or refunded) on the
+ * seller's account. `value.amount` is the movement on the balance, so a charge is
+ * negative and a refund positive, VAT included; `tax.percentage` is the VAT rate.
+ */
+export interface AllegroBillingEntry {
+  id?: string;
+  occurredAt?: string;
+  type?: { id?: string; name?: string };
+  offer?: { id?: string; name?: string };
+  value?: { amount?: string; currency?: string };
+  tax?: { percentage?: string; annotation?: string };
+  balance?: { amount?: string; currency?: string };
+  order?: { id?: string };
+}
+
+/** Query of `GET /billing/billing-entries`. */
+export interface ListBillingEntriesParams {
+  limit?: number;
+  offset?: number;
+  marketplaceId?: string;
+  "order.id"?: string;
+  "offer.id"?: string;
+  "type.id"?: string[];
+  "occurredAt.gte"?: string;
+  "occurredAt.lte"?: string;
+}
+
+/**
  * Promotion flags accepted in the offer body of `POST /pricing/offer-fee-preview`.
  * These drive the *promoted* sale commission rate. The legacy `emphasized`/
  * `bold`/`highlight` flags were removed by Allegro; only these remain.

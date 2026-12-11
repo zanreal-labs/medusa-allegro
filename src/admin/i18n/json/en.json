@@ -145,6 +145,7 @@
       "noRunRecorded": "no run recorded",
       "noCountersRecorded": "no counters recorded",
       "providerDescription": {
+        "fees": "Stores Allegro's fee on each order: the real one once Allegro has billed it, an estimate until then. Read-only.",
         "offers": "Maps SKUs to offers, sweeps promotion state, discovers categories. Read-only.",
         "orders": "Drains the order event journal into Medusa orders.",
         "price-automation": "Observes each offer's pricing rule and its drift. Read-only.",

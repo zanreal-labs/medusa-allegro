@@ -6,6 +6,7 @@ import { isTokenUsable } from "./token-store";
 import type { AllegroTokenSource } from "./token-store";
 import { ALLEGRO_DEFAULT_MARKETPLACE_ID, ALLEGRO_ENDPOINTS, ALLEGRO_MEDIA_TYPE } from "./types";
 import type {
+  AllegroBillingEntry,
   AllegroCategory,
   AllegroCheckoutForm,
   AllegroClientOptions,
@@ -19,6 +20,7 @@ import type {
   ChangeOfferQuantityParams,
   CheckoutFormInvoices,
   CreatedCheckoutFormInvoice,
+  ListBillingEntriesParams,
   ListCheckoutFormsParams,
   ListOffersParams,
   ListOrderEventsParams,
@@ -864,6 +866,19 @@ export class AllegroClient {
   ): Promise<OfferFeePreviewResponse> {
     const body = opts?.marketplaceId ? { marketplaceId: opts.marketplaceId, offer } : { offer };
     return this.request("POST", "/pricing/offer-fee-preview", { body });
+  }
+
+  /**
+   * GET /billing/billing-entries - the fees Allegro charged the seller, filterable by
+   * order, offer, type and time. Read-only; needs `allegro:api:billing:read`, so a
+   * connection granted without it answers 403.
+   */
+  listBillingEntries(
+    params: ListBillingEntriesParams = {},
+  ): Promise<{ billingEntries: AllegroBillingEntry[] }> {
+    return this.request("GET", "/billing/billing-entries", {
+      query: params as RequestOptions["query"],
+    });
   }
 
   /** GET /me - currently authenticated user (Authorization Code only). */
