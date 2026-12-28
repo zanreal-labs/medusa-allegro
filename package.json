@@ -58,16 +58,16 @@
     "prepublishOnly": "medusa plugin:build"
   },
   "devDependencies": {
-    "@medusajs/admin-sdk": "2.23.0",
-    "@medusajs/admin-shared": "2.23.0",
-    "@medusajs/cli": "2.23.0",
-    "@medusajs/eslint-plugin": "2.23.0",
-    "@medusajs/framework": "2.23.0",
-    "@medusajs/icons": "2.23.0",
-    "@medusajs/js-sdk": "2.23.0",
-    "@medusajs/medusa": "2.23.0",
-    "@medusajs/test-utils": "2.23.0",
-    "@medusajs/ui": "4.3.0",
+    "@medusajs/admin-sdk": "2.25.4",
+    "@medusajs/admin-shared": "2.25.4",
+    "@medusajs/cli": "2.25.4",
+    "@medusajs/eslint-plugin": "2.25.4",
+    "@medusajs/framework": "2.25.4",
+    "@medusajs/icons": "2.25.4",
+    "@medusajs/js-sdk": "2.25.4",
+    "@medusajs/medusa": "2.25.4",
+    "@medusajs/test-utils": "2.25.4",
+    "@medusajs/ui": "4.3.11",
     "@swc/core": "^1.16.2",
     "@swc/jest": "^0.2.39",
     "@types/jest": "^30.0.0",
@@ -90,15 +90,15 @@
     "yalc": "1.0.0-pre.53"
   },
   "peerDependencies": {
-    "@medusajs/admin-sdk": "2.23.0",
-    "@medusajs/admin-shared": "2.23.0",
-    "@medusajs/cli": "2.23.0",
-    "@medusajs/framework": "2.23.0",
-    "@medusajs/icons": "2.23.0",
-    "@medusajs/js-sdk": "2.23.0",
-    "@medusajs/medusa": "2.23.0",
-    "@medusajs/test-utils": "2.23.0",
-    "@medusajs/ui": "4.3.0"
+    "@medusajs/admin-sdk": "2.25.4",
+    "@medusajs/admin-shared": "2.25.4",
+    "@medusajs/cli": "2.25.4",
+    "@medusajs/framework": "2.25.4",
+    "@medusajs/icons": "2.25.4",
+    "@medusajs/js-sdk": "2.25.4",
+    "@medusajs/medusa": "2.25.4",
+    "@medusajs/test-utils": "2.25.4",
+    "@medusajs/ui": "4.3.11"
   },
   "engines": {
     "node": ">=22.22.0"
@@ -109,6 +109,14 @@
     "glob@>=9.0.0 <14.0.6": "^14.0.6",
     "minimatch@>=7.0.0 <11.0.10": "^11.0.10",
     "semver@>=7.0.0 <7.8.6": "^7.8.6",
-    "cross-spawn@>=7.0.0 <7.1.1": "^7.1.2"
+    "cross-spawn@>=7.0.0 <7.1.1": "^7.1.2",
+    "@zanreal/medusa-admin-kit": {
+      "@medusajs/admin-sdk": "$@medusajs/admin-sdk",
+      "@medusajs/admin-shared": "$@medusajs/admin-shared",
+      "@medusajs/framework": "$@medusajs/framework",
+      "@medusajs/icons": "$@medusajs/icons",
+      "@medusajs/js-sdk": "$@medusajs/js-sdk",
+      "@medusajs/ui": "$@medusajs/ui"
+    }
   }
 }

@@ -46,7 +46,7 @@
       "rangeStrategy": "bump"
     },
     {
-      "description": "Hold TypeScript below 7: Medusa 2.23 builds through ts-node and the TypeScript compiler API, which TypeScript 7 (native Go compiler) no longer ships.",
+      "description": "Hold TypeScript below 7: Medusa 2.25 builds through ts-node and the TypeScript compiler API, which TypeScript 7 (native Go compiler) no longer ships.",
       "matchPackageNames": [
         "typescript"
       ],
@@ -67,12 +67,12 @@
       "allowedVersions": "22.x"
     },
     {
-      "description": "Medusa stays on 2.23.x until a planned upgrade (@medusajs/ui is versioned separately).",
+      "description": "Medusa stays on 2.25.x until a planned upgrade (@medusajs/ui is versioned separately).",
       "matchPackageNames": [
         "@medusajs/**",
         "!@medusajs/ui"
       ],
-      "allowedVersions": "~2.23.0"
+      "allowedVersions": "~2.25.4"
     },
     {
       "description": "Mark the weekly PR when it contains a major update, so it gets a closer review.",

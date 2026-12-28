@@ -12,7 +12,10 @@ is judged on what it does to offers and orders, not on which files moved.
 
 ## [Unreleased]
 
-Nothing yet.
+### Changed
+
+- Built and tested against Medusa 2.25.4 (was 2.23.0); the peer dependencies pin 2.25.4, so
+  install it alongside that Medusa version.
 
 ## [2.0.0] - 2026-11-22
 
