@@ -21,8 +21,15 @@ on:
     - cron: "17 1,3 * * 1"
     # Every day: merges the automerge-eligible PRs whose CI has gone green since,
     # rebases stale branches, refreshes the Dependency Dashboard and acts on its
-    # checkboxes. Outside the schedule window it does not open new update PRs.
+    # checkboxes. Outside the schedule window it opens new PRs only for Medusa.
     - cron: "47 6 * * *"
+  # CI finished on the Medusa update PR: merge it now if it is green. Waiting for
+  # the daily run is not enough, Medusa releases almost daily and the next version
+  # would restart the tests before anything merged.
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [renovate/medusa]
   workflow_dispatch:
     inputs:
       log-level:
@@ -46,6 +53,10 @@ permissions:
 
 jobs:
   renovate:
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

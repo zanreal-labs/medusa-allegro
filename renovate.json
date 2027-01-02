@@ -30,7 +30,7 @@
   },
   "packageRules": [
     {
-      "description": "Everything (npm, GitHub Actions, pnpm itself, Medusa; patch, minor and major) goes into ONE weekly PR per repo, merged by hand. Lockfile refresh happens inside that PR, so separate lock file maintenance is off.",
+      "description": "Everything except Medusa (npm, GitHub Actions, pnpm itself; patch, minor and major) goes into ONE weekly PR per repo, merged by hand. Lockfile refresh happens inside that PR, so separate lock file maintenance is off.",
       "matchPackageNames": [
         "*"
       ],
@@ -67,12 +67,29 @@
       "allowedVersions": "22.x"
     },
     {
-      "description": "Medusa stays on 2.25.x until a planned upgrade (@medusajs/ui is versioned separately).",
+      "description": "Medusa gets its own PR as soon as a release is a day old, not on the weekly schedule. CI on that PR is the test of the new version; the assignee is only notified when it fails.",
       "matchPackageNames": [
-        "@medusajs/**",
-        "!@medusajs/ui"
+        "@medusajs/**"
       ],
-      "allowedVersions": "~2.25.4"
+      "groupName": "Medusa",
+      "groupSlug": "medusa",
+      "schedule": [
+        "at any time"
+      ],
+      "assignees": [
+        "z4nr34l"
+      ]
+    },
+    {
+      "description": "Merge a Medusa update by itself once CI is green. A major is merged by hand.",
+      "matchPackageNames": [
+        "@medusajs/**"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "automerge": true
     },
     {
       "description": "Mark the weekly PR when it contains a major update, so it gets a closer review.",
