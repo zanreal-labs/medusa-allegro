@@ -1,6 +1,6 @@
 {
   "name": "@zanreal/medusa-allegro",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "description": "Medusa v2 plugin integrating Allegro, the Polish marketplace: OAuth connection, encrypted token storage, offer/SKU mapping and price-automation audit models.",
   "keywords": [
     "allegro",
@@ -32,7 +32,7 @@
     "CHANGELOG.md"
   ],
   "dependencies": {
-    "@zanreal/medusa-admin-kit": "^0.5.0"
+    "@zanreal/medusa-admin-kit": "^0.6.0"
   },
   "exports": {
     "./package.json": "./package.json",
