@@ -12,10 +12,17 @@ is judged on what it does to offers and orders, not on which files moved.
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [3.0.0] - 2027-01-02
+
 ### Changed
 
-- Built and tested against Medusa 2.25.4 (was 2.23.0); the peer dependencies pin 2.25.4, so
-  install it alongside that Medusa version.
+- **BREAKING: requires Medusa 2.25.9.** Built and tested against Medusa 2.25.9 (was 2.23.0 in 2.0.0); the peer
+  dependencies pin 2.25.9, so install it alongside that Medusa version and stay on 2.0.0 with
+  Medusa 2.23.0.
+- `@zanreal/medusa-admin-kit` is now `^0.6.0`, built against the same Medusa.
+- The package author is ZanReal.
 
 ## [2.0.0] - 2026-11-22
 
@@ -114,7 +121,8 @@ First public release. MIT, published from CI with npm provenance.
   installing the plugin cannot by itself change anything on Allegro.
 - **Admin UI in English and Polish.**
 
-[Unreleased]: https://github.com/zanreal-labs/medusa-allegro/compare/v2.0.0...HEAD
+[Unreleased]: https://github.com/zanreal-labs/medusa-allegro/compare/v3.0.0...HEAD
+[3.0.0]: https://github.com/zanreal-labs/medusa-allegro/compare/v2.0.0...v3.0.0
 [2.0.0]: https://github.com/zanreal-labs/medusa-allegro/compare/v1.0.0...v2.0.0
 [1.0.0]: https://github.com/zanreal-labs/medusa-allegro/releases/tag/v1.0.0
 [0.1.0]: https://github.com/zanreal-labs/medusa-allegro/releases/tag/v0.1.0
