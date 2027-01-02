@@ -58,16 +58,16 @@
     "prepublishOnly": "medusa plugin:build"
   },
   "devDependencies": {
-    "@medusajs/admin-sdk": "2.25.4",
-    "@medusajs/admin-shared": "2.25.4",
-    "@medusajs/cli": "2.25.4",
-    "@medusajs/eslint-plugin": "2.25.4",
-    "@medusajs/framework": "2.25.4",
-    "@medusajs/icons": "2.25.4",
-    "@medusajs/js-sdk": "2.25.4",
-    "@medusajs/medusa": "2.25.4",
-    "@medusajs/test-utils": "2.25.4",
-    "@medusajs/ui": "4.3.11",
+    "@medusajs/admin-sdk": "2.25.9",
+    "@medusajs/admin-shared": "2.25.9",
+    "@medusajs/cli": "2.25.9",
+    "@medusajs/eslint-plugin": "2.25.9",
+    "@medusajs/framework": "2.25.9",
+    "@medusajs/icons": "2.25.9",
+    "@medusajs/js-sdk": "2.25.9",
+    "@medusajs/medusa": "2.25.9",
+    "@medusajs/test-utils": "2.25.9",
+    "@medusajs/ui": "4.3.16",
     "@swc/core": "^1.16.2",
     "@swc/jest": "^0.2.39",
     "@types/jest": "^30.0.0",
@@ -90,15 +90,15 @@
     "yalc": "1.0.0-pre.53"
   },
   "peerDependencies": {
-    "@medusajs/admin-sdk": "2.25.4",
-    "@medusajs/admin-shared": "2.25.4",
-    "@medusajs/cli": "2.25.4",
-    "@medusajs/framework": "2.25.4",
-    "@medusajs/icons": "2.25.4",
-    "@medusajs/js-sdk": "2.25.4",
-    "@medusajs/medusa": "2.25.4",
-    "@medusajs/test-utils": "2.25.4",
-    "@medusajs/ui": "4.3.11"
+    "@medusajs/admin-sdk": "2.25.9",
+    "@medusajs/admin-shared": "2.25.9",
+    "@medusajs/cli": "2.25.9",
+    "@medusajs/framework": "2.25.9",
+    "@medusajs/icons": "2.25.9",
+    "@medusajs/js-sdk": "2.25.9",
+    "@medusajs/medusa": "2.25.9",
+    "@medusajs/test-utils": "2.25.9",
+    "@medusajs/ui": "4.3.16"
   },
   "engines": {
     "node": ">=22.22.0"
